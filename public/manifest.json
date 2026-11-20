@@ -1,0 +1,19 @@
+{
+  "name": "Cashflow — Личные финансы",
+  "short_name": "Cashflow",
+  "description": "Одноэкранный трекер доходов, расходов и обязательств",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F7F6F2",
+  "theme_color": "#F7F6F2",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
