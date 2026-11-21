@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, LogOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, LogOut, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
   Category,
@@ -14,19 +14,28 @@ import {
   calculateMonthMetrics,
   formatMonthYearRu,
   formatRub,
+  formatTargetMonthLabel,
   getCurrentMonthYear,
   getISOFromDateOffset,
   getMonthBoundsISO,
   getMonthYearFromISO,
   getPaymentTimestampForMonth,
+  isEndOfMonthWindow,
   shiftMonthYear,
   toDateInputValue,
 } from '@/lib/format';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
-import { DashboardLists, type ActiveTab } from '@/components/DashboardLists';
+import { HistoryList } from '@/components/HistoryList';
+import { ObligationsList } from '@/components/ObligationsList';
 import { BottomDock, type ToastState } from '@/components/BottomDock';
 import { TransactionSheet } from '@/components/TransactionSheet';
 import { ObligationSheet } from '@/components/ObligationSheet';
+import {
+  RolloverObligationsSheet,
+  type RolloverResult,
+} from '@/components/RolloverObligationsSheet';
+
+type ActiveTab = 'history' | 'obligations';
 
 interface DashboardShellProps {
   userEmail: string;
@@ -54,6 +63,10 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [obligations, setObligations] = useState<Obligation[]>([]);
+  const [nextMonthObligationsCount, setNextMonthObligationsCount] = useState<
+    number | null
+  >(null);
+  const [rolloverDismissed, setRolloverDismissed] = useState(true);
   const [loading, setLoading] = useState(true);
   const [payingId, setPayingId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -66,6 +79,17 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [obSheetOpen, setObSheetOpen] = useState(false);
   const [editingOb, setEditingOb] = useState<Obligation | null>(null);
+  const [rolloverSheetOpen, setRolloverSheetOpen] = useState(false);
+
+  const nextMonth = useMemo(
+    () => shiftMonthYear(selectedMonth, 1),
+    [selectedMonth]
+  );
+
+  const nextMonthLabel = useMemo(
+    () => formatTargetMonthLabel(selectedMonth, nextMonth),
+    [selectedMonth, nextMonth]
+  );
 
   const showToast = useCallback(
     (
@@ -89,11 +113,22 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // Читаем флаг скрытия плашки переноса из localStorage
+  useEffect(() => {
+    try {
+      const key = `dismissed_rollover_${selectedMonth}`;
+      setRolloverDismissed(window.localStorage.getItem(key) === '1');
+    } catch {
+      setRolloverDismissed(false);
+    }
+  }, [selectedMonth]);
+
   const fetchMonthData = useCallback(async () => {
     setLoading(true);
     const { startISO, endISO } = getMonthBoundsISO(selectedMonth);
+    const targetNextMonth = shiftMonthYear(selectedMonth, 1);
 
-    const [txResult, obResult] = await Promise.all([
+    const [txResult, obResult, nextObCountResult] = await Promise.all([
       supabase
         .from('transactions')
         .select('*')
@@ -106,6 +141,10 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         .eq('month_year', selectedMonth)
         .order('is_paid', { ascending: true })
         .order('due_day', { ascending: true }),
+      supabase
+        .from('obligations')
+        .select('id', { count: 'exact', head: true })
+        .eq('month_year', targetNextMonth),
     ]);
 
     if (txResult.error) {
@@ -122,6 +161,16 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
       setObligations((obResult.data as Obligation[]) ?? []);
     }
 
+    if (nextObCountResult.error) {
+      console.error(
+        'Ошибка проверки обязательств следующего месяца:',
+        nextObCountResult.error
+      );
+      setNextMonthObligationsCount(null);
+    } else {
+      setNextMonthObligationsCount(nextObCountResult.count ?? 0);
+    }
+
     setLoading(false);
   }, [selectedMonth, showToast]);
 
@@ -133,6 +182,64 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     () => calculateMonthMetrics(transactions, obligations),
     [transactions, obligations]
   );
+
+  const unpaidCount = useMemo(
+    () => obligations.filter((o) => !o.is_paid).length,
+    [obligations]
+  );
+
+  const totalObligationsAmount = useMemo(
+    () =>
+      Math.round(
+        obligations.reduce((acc, ob) => acc + (Number(ob.amount) || 0), 0) * 100
+      ) / 100,
+    [obligations]
+  );
+
+  const canRollover =
+    selectedMonth === getCurrentMonthYear() && isEndOfMonthWindow();
+
+  const showRolloverBanner =
+    !loading &&
+    canRollover &&
+    obligations.length > 0 &&
+    nextMonthObligationsCount === 0 &&
+    !rolloverDismissed;
+
+  const handleDismissRolloverBanner = () => {
+    try {
+      window.localStorage.setItem(`dismissed_rollover_${selectedMonth}`, '1');
+    } catch {
+      // Игнорируем ошибку доступа к localStorage (например, приватный режим)
+    }
+    setRolloverDismissed(true);
+  };
+
+  const handleRolledOver = async ({
+    insertedTitles,
+    skippedCount,
+    targetLabel,
+  }: RolloverResult) => {
+    await fetchMonthData();
+
+    if (insertedTitles.length === 0) {
+      showToast(`Все выбранные платежи уже есть в «${targetLabel}»`);
+      return;
+    }
+
+    const titlesPreview =
+      insertedTitles.length <= 2
+        ? insertedTitles.join(', ')
+        : `${insertedTitles.slice(0, 2).join(', ')} и ещё ${insertedTitles.length - 2}`;
+
+    if (skippedCount > 0) {
+      showToast(
+        `Перенесено: ${titlesPreview} (пропущено дублей: ${skippedCount})`
+      );
+    } else {
+      showToast(`Перенесено на ${targetLabel}: ${titlesPreview}`);
+    }
+  };
 
   // ИИ-парсинг (голос или текст) + оптимистичное сохранение
   const parseAndSaveWithAI = useCallback(
@@ -439,6 +546,43 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           </button>
         </div>
 
+        {/* Умная плашка переноса обязательств в конце месяца */}
+        {showRolloverBanner && (
+          <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-3.5 mb-3 shadow-xs flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-2">
+              <p className="text-xs leading-relaxed text-[#18181B]">
+                <span className="font-semibold">Конец месяца:</span> перенести
+                постоянные платежи (
+                <span className="font-mono font-medium">
+                  {obligations.length} шт.
+                </span>{' '}
+                на{' '}
+                <span className="font-mono font-medium">
+                  {formatRub(totalObligationsAmount)}
+                </span>
+                ) на {nextMonthLabel}?
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setRolloverSheetOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-[#18181B] text-[#FFFFFF] text-xs font-medium hover:bg-[#18181B]/90 transition-colors cursor-pointer"
+              >
+                Перенести
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDismissRolloverBanner}
+              aria-label="Скрыть напоминание"
+              className="p-1 rounded-lg text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Карточка 4 метрик */}
         <section className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-5 shadow-xs mb-4">
           <div className="flex items-baseline justify-between">
@@ -493,20 +637,63 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           </div>
         </section>
 
-        {/* Вкладки «История» и «Обязательства» */}
-        <DashboardLists
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          selectedMonth={selectedMonth}
-          loading={loading}
-          transactions={transactions}
-          obligations={obligations}
-          payingId={payingId}
-          onEditTransaction={openEditTransaction}
-          onAddObligation={openNewObligation}
-          onEditObligation={openEditObligation}
-          onPayObligation={handlePayObligation}
-        />
+        {/* Переключатель вкладок */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE8E1] rounded-2xl mb-4">
+          <button
+            type="button"
+            onClick={() => setActiveTab('history')}
+            className={`py-2 px-3 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+              activeTab === 'history'
+                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            История
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('obligations')}
+            className={`py-2 px-3 rounded-xl text-sm font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              activeTab === 'obligations'
+                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <span>Обязательства</span>
+            {unpaidCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-[11px] font-mono font-semibold bg-[#C2410C]/15 text-[#C2410C]">
+                {unpaidCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Контент активной вкладки */}
+        <main className="flex-1">
+          {loading ? (
+            <div className="py-12 flex justify-center">
+              <Loader2 className="w-5 h-5 text-[#71717A] animate-spin" />
+            </div>
+          ) : activeTab === 'history' ? (
+            <HistoryList
+              transactions={transactions}
+              onEditTransaction={openEditTransaction}
+            />
+          ) : (
+            <ObligationsList
+              selectedMonth={selectedMonth}
+              nextMonthLabel={nextMonthLabel}
+              canRollover={canRollover}
+              obligations={obligations}
+              payingId={payingId}
+              onAddObligation={openNewObligation}
+              onEditObligation={openEditObligation}
+              onPayObligation={handlePayObligation}
+              onOpenRollover={() => setRolloverSheetOpen(true)}
+            />
+          )}
+        </main>
       </div>
 
       {/* Нижний док, индикатор записи и Toast */}
@@ -521,7 +708,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onFixFromToast={handleFixFromToast}
       />
 
-      {/* Шторки ввода и редактирования */}
+      {/* Шторки ввода, редактирования и переноса */}
       <TransactionSheet
         isOpen={txSheetOpen}
         onClose={() => setTxSheetOpen(false)}
@@ -537,6 +724,15 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onSaved={fetchMonthData}
         selectedMonth={selectedMonth}
         obligationToEdit={editingOb}
+      />
+
+      <RolloverObligationsSheet
+        isOpen={rolloverSheetOpen}
+        onClose={() => setRolloverSheetOpen(false)}
+        sourceMonth={selectedMonth}
+        targetMonth={nextMonth}
+        obligations={obligations}
+        onRolledOver={handleRolledOver}
       />
     </div>
   );

@@ -209,3 +209,22 @@ export function calculateMonthMetrics(
     safeToSpend: Math.round(safeToSpend * 100) / 100,
   };
 }
+/** Проверяет, попадает ли дата в последние 3 дня календарного месяца (включая 31-е и февраль) */
+export function isEndOfMonthWindow(date: Date = new Date()): boolean {
+  const year = date.getFullYear();
+  const monthIndex = date.getMonth();
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  return daysInMonth - date.getDate() <= 2;
+}
+
+/** Форматирует целевой месяц: 'декабрь' (в том же году) или 'январь 2027' (при смене года) */
+export function formatTargetMonthLabel(
+  sourceMonth: string,
+  targetMonth: string
+): string {
+  const [sourceYear] = sourceMonth.split('-');
+  const [targetYear, targetMonthStr] = targetMonth.split('-');
+  const monthIndex = Number(targetMonthStr) - 1;
+  const monthName = (MONTHS_RU[monthIndex] ?? targetMonthStr).toLowerCase();
+  return sourceYear === targetYear ? monthName : `${monthName} ${targetYear}`;
+}

@@ -4,12 +4,12 @@ import './globals.css';
 
 const inter = Inter({
   subsets: ['latin', 'cyrillic'],
-  variable: '--font-sans',
+  variable: '--font-inter',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin', 'cyrillic'],
-  variable: '--font-mono',
+  variable: '--font-jetbrains-mono',
 });
 
 export const metadata: Metadata = {
