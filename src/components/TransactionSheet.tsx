@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, FormEvent, KeyboardEvent } from 'react';
+import { useState, FormEvent, KeyboardEvent } from 'react';
 import { X, Trash2, Loader2, Sparkles, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import {
@@ -26,51 +26,48 @@ interface TransactionSheetProps {
 
 type SheetMode = 'ai' | 'manual';
 
-export function TransactionSheet({
-  isOpen,
+export function TransactionSheet(props: TransactionSheetProps) {
+  if (!props.isOpen) return null;
+
+  return (
+    <TransactionSheetContent
+      key={`${props.transactionToEdit?.id ?? 'new'}-${props.selectedMonth}`}
+      {...props}
+    />
+  );
+}
+
+function TransactionSheetContent({
   onClose,
   onSaved,
   onAiTextSubmit,
   selectedMonth,
   transactionToEdit,
 }: TransactionSheetProps) {
-  const [mode, setMode] = useState<SheetMode>('ai');
+  const [mode, setMode] = useState<SheetMode>(() =>
+    transactionToEdit ? 'manual' : 'ai'
+  );
   const [aiText, setAiText] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
 
-  const [type, setType] = useState<TransactionType>('expense');
-  const [amount, setAmount] = useState('');
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<Category>('Продукты');
-  const [dateStr, setDateStr] = useState('');
+  const [type, setType] = useState<TransactionType>(
+    () => transactionToEdit?.type ?? 'expense'
+  );
+  const [amount, setAmount] = useState(() =>
+    transactionToEdit ? String(transactionToEdit.amount) : ''
+  );
+  const [title, setTitle] = useState(() => transactionToEdit?.title ?? '');
+  const [category, setCategory] = useState<Category>(
+    () => transactionToEdit?.category ?? 'Продукты'
+  );
+  const [dateStr, setDateStr] = useState(() =>
+    transactionToEdit
+      ? toDateInputValue(transactionToEdit.created_at)
+      : getDefaultDateForMonth(selectedMonth)
+  );
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setError(null);
-    setAiLoading(false);
-
-    if (transactionToEdit) {
-      setMode('manual');
-      setType(transactionToEdit.type);
-      setAmount(String(transactionToEdit.amount));
-      setTitle(transactionToEdit.title);
-      setCategory(transactionToEdit.category);
-      setDateStr(toDateInputValue(transactionToEdit.created_at));
-    } else {
-      setMode('ai');
-      setAiText('');
-      setType('expense');
-      setAmount('');
-      setTitle('');
-      setCategory('Продукты');
-      setDateStr(getDefaultDateForMonth(selectedMonth));
-    }
-  }, [isOpen, transactionToEdit, selectedMonth]);
-
-  if (!isOpen) return null;
 
   const isEditing = Boolean(transactionToEdit);
 
@@ -269,7 +266,7 @@ export function TransactionSheet({
                 onChange={(e) => setAiText(e.target.value)}
                 onKeyDown={handleAiKeyDown}
                 disabled={aiLoading}
-                placeholder="Например: Кофе 350 и такси 420&#10;Или: Вчера продукты в Пятёрочке 2150&#10;Или: Пришёл аванс 30000"
+                placeholder={'Например: Кофе 350 и такси 420\nИли: Вчера продукты в Пятёрочке 2150\nИли: Пришёл аванс 30000'}
                 className="w-full px-3.5 py-3 bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] resize-none"
               />
             </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, FormEvent } from 'react';
 import { X, Trash2, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { CATEGORIES, type Category, type Obligation } from '@/types/database';
@@ -16,39 +16,38 @@ interface ObligationSheetProps {
 
 const EXPENSE_CATEGORIES = CATEGORIES.filter((c) => c !== 'Доходы');
 
-export function ObligationSheet({
-  isOpen,
+export function ObligationSheet(props: ObligationSheetProps) {
+  if (!props.isOpen) return null;
+
+  return (
+    <ObligationSheetContent
+      key={`${props.obligationToEdit?.id ?? 'new'}-${props.selectedMonth}`}
+      {...props}
+    />
+  );
+}
+
+function ObligationSheetContent({
   onClose,
   onSaved,
   selectedMonth,
   obligationToEdit,
 }: ObligationSheetProps) {
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState<Category>('Жилье и связь');
-  const [dueDay, setDueDay] = useState('15');
+  const [title, setTitle] = useState(() => obligationToEdit?.title ?? '');
+  const [amount, setAmount] = useState(() =>
+    obligationToEdit ? String(obligationToEdit.amount) : ''
+  );
+  const [category, setCategory] = useState<Category>(
+    () => obligationToEdit?.category ?? 'Жилье и связь'
+  );
+  const [dueDay, setDueDay] = useState(() =>
+    obligationToEdit
+      ? String(obligationToEdit.due_day)
+      : String(new Date().getDate())
+  );
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setError(null);
-
-    if (obligationToEdit) {
-      setTitle(obligationToEdit.title);
-      setAmount(String(obligationToEdit.amount));
-      setCategory(obligationToEdit.category);
-      setDueDay(String(obligationToEdit.due_day));
-    } else {
-      setTitle('');
-      setAmount('');
-      setCategory('Жилье и связь');
-      setDueDay(String(new Date().getDate()));
-    }
-  }, [isOpen, obligationToEdit]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

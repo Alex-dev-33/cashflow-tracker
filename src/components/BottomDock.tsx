@@ -2,6 +2,7 @@
 
 import { Mic, Square, Keyboard, Loader2, X } from 'lucide-react';
 import type { Transaction } from '@/types/database';
+import { MAX_RECORDING_SECONDS } from '@/hooks/useVoiceRecorder';
 
 export interface ToastState {
   id: number;
@@ -49,6 +50,9 @@ export function BottomDock({
                 <span>Запись</span>
                 <span className="font-mono text-[#DC2626]">
                   {formatTimer(recordingSeconds)}
+                </span>
+                <span className="font-mono text-[#71717A]">
+                  / {formatTimer(MAX_RECORDING_SECONDS)}
                 </span>
               </>
             ) : (

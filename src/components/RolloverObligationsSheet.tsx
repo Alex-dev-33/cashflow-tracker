@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { X, Check, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { Obligation } from '@/types/database';
@@ -29,23 +29,29 @@ function makeDedupeKey(title: string, dueDay: number): string {
   return `${title.trim().toLowerCase()}::${dueDay}`;
 }
 
-export function RolloverObligationsSheet({
-  isOpen,
+export function RolloverObligationsSheet(props: RolloverObligationsSheetProps) {
+  if (!props.isOpen) return null;
+
+  return (
+    <RolloverObligationsSheetContent
+      key={`${props.sourceMonth}-${props.obligations.length}`}
+      {...props}
+    />
+  );
+}
+
+function RolloverObligationsSheetContent({
   onClose,
   sourceMonth,
   targetMonth,
   obligations,
   onRolledOver,
 }: RolloverObligationsSheetProps) {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(
+    () => new Set(obligations.map((ob) => ob.id))
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setError(null);
-    setSelectedIds(new Set(obligations.map((ob) => ob.id)));
-  }, [isOpen, obligations]);
 
   const targetLabel = useMemo(
     () => formatTargetMonthLabel(sourceMonth, targetMonth),
@@ -67,8 +73,6 @@ export function RolloverObligationsSheet({
       ) / 100,
     [selectedObligations]
   );
-
-  if (!isOpen) return null;
 
   const allSelected =
     obligations.length > 0 && selectedIds.size === obligations.length;

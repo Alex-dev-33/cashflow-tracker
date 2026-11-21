@@ -13,17 +13,17 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  applicationName: 'Cashflow',
   title: 'Cashflow — Личные финансы и обязательства',
   description: 'Одноэкранный трекер доходов, расходов и регулярных платежей',
   manifest: '/manifest.json',
-  icons: {
-    icon: '/icon.svg',
-    apple: '/icon.svg',
-  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
     title: 'Cashflow',
+  },
+  formatDetection: {
+    telephone: false,
   },
 };
 

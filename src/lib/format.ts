@@ -105,6 +105,20 @@ export function getDefaultDateForMonth(monthYear: string): string {
   return `${monthYear}-01`;
 }
 
+/** Возвращает опорную дату внутри выбранного месяца (для ИИ-ввода) */
+export function getReferenceDateForMonth(monthYear: string): Date {
+  const now = new Date();
+  if (monthYear === getCurrentMonthYear()) {
+    return now;
+  }
+  const [yearStr, monthStr] = monthYear.split('-');
+  const year = Number(yearStr);
+  const monthIndex = Number(monthStr) - 1;
+  const lastDayOfMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const safeDay = Math.min(now.getDate(), lastDayOfMonth);
+  return new Date(year, monthIndex, safeDay, 12, 0, 0, 0);
+}
+
 /** Преобразует YYYY-MM-DD в ISO-строку без сдвига дня из-за часового пояса */
 export function dateInputToISO(dateStr: string): string {
   const todayStr = toDateInputValue(new Date());
@@ -115,13 +129,27 @@ export function dateInputToISO(dateStr: string): string {
   return new Date(y, m - 1, d, 12, 0, 0, 0).toISOString();
 }
 
-/** Вычисляет ISO-дату операции по смещению date_offset_days от текущей даты */
-export function getISOFromDateOffset(offsetDays: number): string {
-  if (!offsetDays || offsetDays === 0) {
-    return new Date().toISOString();
+/** Вычисляет ISO-дату операции по смещению date_offset_days относительно выбранного месяца */
+export function getISOFromDateOffset(
+  offsetDays: number,
+  baseMonthYear?: string
+): string {
+  const isCurrent = !baseMonthYear || baseMonthYear === getCurrentMonthYear();
+
+  if (isCurrent) {
+    if (!offsetDays || offsetDays === 0) {
+      return new Date().toISOString();
+    }
+    const target = new Date();
+    target.setDate(target.getDate() + offsetDays);
+    target.setHours(12, 0, 0, 0);
+    return target.toISOString();
   }
-  const target = new Date();
-  target.setDate(target.getDate() + offsetDays);
+
+  const target = getReferenceDateForMonth(baseMonthYear);
+  if (offsetDays) {
+    target.setDate(target.getDate() + offsetDays);
+  }
   target.setHours(12, 0, 0, 0);
   return target.toISOString();
 }
@@ -209,6 +237,7 @@ export function calculateMonthMetrics(
     safeToSpend: Math.round(safeToSpend * 100) / 100,
   };
 }
+
 /** Проверяет, попадает ли дата в последние 3 дня календарного месяца (включая 31-е и февраль) */
 export function isEndOfMonthWindow(date: Date = new Date()): boolean {
   const year = date.getFullYear();

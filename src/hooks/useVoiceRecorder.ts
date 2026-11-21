@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+export const MAX_RECORDING_SECONDS = 60;
+
 interface UseVoiceRecorderOptions {
   disabled: boolean;
+  maxSeconds?: number;
   onAudioReady: (audioBlob: Blob) => Promise<void>;
   onError: (message: string) => void;
   onCancel?: () => void;
@@ -29,6 +32,7 @@ function getSupportedAudioMimeType(): string {
 
 export function useVoiceRecorder({
   disabled,
+  maxSeconds = MAX_RECORDING_SECONDS,
   onAudioReady,
   onError,
   onCancel,
@@ -52,17 +56,33 @@ export function useVoiceRecorder({
     onCancelRef.current = onCancel;
   }, [onAudioReady, onError, onCancel]);
 
-  // Секундомер во время записи
-  useEffect(() => {
-    if (!isRecording) {
-      setRecordingSeconds(0);
-      return;
+  const stopAndSubmitRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      cancelRecordingRef.current = false;
+      recorder.stop();
     }
+    setIsRecording(false);
+    setRecordingSeconds(0);
+  }, []);
+
+  // Секундомер во время записи + автостоп при достижении maxSeconds
+  useEffect(() => {
+    if (!isRecording) return;
+
     const interval = setInterval(() => {
-      setRecordingSeconds((s) => s + 1);
+      setRecordingSeconds((prev) => {
+        const next = prev + 1;
+        if (next >= maxSeconds) {
+          stopAndSubmitRecording();
+          return 0;
+        }
+        return next;
+      });
     }, 1000);
+
     return () => clearInterval(interval);
-  }, [isRecording]);
+  }, [isRecording, maxSeconds, stopAndSubmitRecording]);
 
   const stopMediaTracks = useCallback(() => {
     if (mediaStreamRef.current) {
@@ -83,9 +103,7 @@ export function useVoiceRecorder({
 
     // Если уже пишем — останавливаем и отправляем аудио в обработку
     if (isRecording && mediaRecorderRef.current) {
-      cancelRecordingRef.current = false;
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
+      stopAndSubmitRecording();
       return;
     }
 
@@ -139,25 +157,30 @@ export function useVoiceRecorder({
 
       mediaRecorderRef.current = recorder;
       recorder.start();
+      setRecordingSeconds(0);
       setIsRecording(true);
     } catch (err) {
       console.error('Ошибка доступа к микрофону:', err);
       stopMediaTracks();
       onErrorRef.current('Разрешите доступ к микрофону в браузере');
     }
-  }, [disabled, isRecording, stopMediaTracks]);
+  }, [disabled, isRecording, stopAndSubmitRecording, stopMediaTracks]);
 
   const cancelRecording = useCallback(() => {
     if (!isRecording || !mediaRecorderRef.current) return;
     cancelRecordingRef.current = true;
-    mediaRecorderRef.current.stop();
+    if (mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
     setIsRecording(false);
+    setRecordingSeconds(0);
     onCancelRef.current?.();
   }, [isRecording]);
 
   return {
     isRecording,
     recordingSeconds,
+    maxSeconds,
     toggleRecording,
     cancelRecording,
   };

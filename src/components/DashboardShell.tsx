@@ -1,7 +1,22 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, LogOut, X } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import Link from 'next/link';
+import {
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  LogOut,
+  X,
+} from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
   Category,
@@ -20,6 +35,7 @@ import {
   getMonthBoundsISO,
   getMonthYearFromISO,
   getPaymentTimestampForMonth,
+  getReferenceDateForMonth,
   isEndOfMonthWindow,
   shiftMonthYear,
   toDateInputValue,
@@ -55,6 +71,34 @@ interface ParseApiResponse {
   error: string | null;
 }
 
+const emptySubscribe = () => () => {};
+
+async function queryMonthData(month: string) {
+  const { startISO, endISO } = getMonthBoundsISO(month);
+  const targetNextMonth = shiftMonthYear(month, 1);
+
+  const [txResult, obResult, nextObCountResult] = await Promise.all([
+    supabase
+      .from('transactions')
+      .select('*')
+      .gte('created_at', startISO)
+      .lt('created_at', endISO)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('obligations')
+      .select('*')
+      .eq('month_year', month)
+      .order('is_paid', { ascending: true })
+      .order('due_day', { ascending: true }),
+    supabase
+      .from('obligations')
+      .select('id', { count: 'exact', head: true })
+      .eq('month_year', targetNextMonth),
+  ]);
+
+  return { txResult, obResult, nextObCountResult };
+}
+
 export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
     getCurrentMonthYear()
@@ -66,13 +110,21 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [nextMonthObligationsCount, setNextMonthObligationsCount] = useState<
     number | null
   >(null);
-  const [rolloverDismissed, setRolloverDismissed] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
+  const [dismissedMonths, setDismissedMonths] = useState<
+    Record<string, boolean>
+  >({});
   const [payingId, setPayingId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isParsingVoice, setIsParsingVoice] = useState(false);
 
   const pendingSaveRef = useRef<Promise<Transaction[]> | null>(null);
+
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   // Состояние шторок (Bottom Sheets)
   const [txSheetOpen, setTxSheetOpen] = useState(false);
@@ -80,6 +132,8 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [obSheetOpen, setObSheetOpen] = useState(false);
   const [editingOb, setEditingOb] = useState<Obligation | null>(null);
   const [rolloverSheetOpen, setRolloverSheetOpen] = useState(false);
+
+  const loading = loadedMonth !== selectedMonth;
 
   const nextMonth = useMemo(
     () => shiftMonthYear(selectedMonth, 1),
@@ -113,70 +167,74 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Читаем флаг скрытия плашки переноса из localStorage
-  useEffect(() => {
-    try {
-      const key = `dismissed_rollover_${selectedMonth}`;
-      setRolloverDismissed(window.localStorage.getItem(key) === '1');
-    } catch {
-      setRolloverDismissed(false);
-    }
-  }, [selectedMonth]);
+  const applyMonthResults = useCallback(
+    (
+      month: string,
+      results: Awaited<ReturnType<typeof queryMonthData>>
+    ) => {
+      const { txResult, obResult, nextObCountResult } = results;
+
+      if (txResult.error) {
+        console.error('Ошибка загрузки transactions:', txResult.error);
+        showToast('Не удалось загрузить историю операций', { isError: true });
+      } else {
+        setTransactions((txResult.data as Transaction[]) ?? []);
+      }
+
+      if (obResult.error) {
+        console.error('Ошибка загрузки obligations:', obResult.error);
+        showToast('Не удалось загрузить обязательства', { isError: true });
+      } else {
+        setObligations((obResult.data as Obligation[]) ?? []);
+      }
+
+      if (nextObCountResult.error) {
+        console.error(
+          'Ошибка проверки обязательств следующего месяца:',
+          nextObCountResult.error
+        );
+        setNextMonthObligationsCount(null);
+      } else {
+        setNextMonthObligationsCount(nextObCountResult.count ?? 0);
+      }
+
+      setLoadedMonth(month);
+    },
+    [showToast]
+  );
 
   const fetchMonthData = useCallback(async () => {
-    setLoading(true);
-    const { startISO, endISO } = getMonthBoundsISO(selectedMonth);
-    const targetNextMonth = shiftMonthYear(selectedMonth, 1);
-
-    const [txResult, obResult, nextObCountResult] = await Promise.all([
-      supabase
-        .from('transactions')
-        .select('*')
-        .gte('created_at', startISO)
-        .lt('created_at', endISO)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('obligations')
-        .select('*')
-        .eq('month_year', selectedMonth)
-        .order('is_paid', { ascending: true })
-        .order('due_day', { ascending: true }),
-      supabase
-        .from('obligations')
-        .select('id', { count: 'exact', head: true })
-        .eq('month_year', targetNextMonth),
-    ]);
-
-    if (txResult.error) {
-      console.error('Ошибка загрузки transactions:', txResult.error);
-      showToast('Не удалось загрузить историю операций', { isError: true });
-    } else {
-      setTransactions((txResult.data as Transaction[]) ?? []);
-    }
-
-    if (obResult.error) {
-      console.error('Ошибка загрузки obligations:', obResult.error);
-      showToast('Не удалось загрузить обязательства', { isError: true });
-    } else {
-      setObligations((obResult.data as Obligation[]) ?? []);
-    }
-
-    if (nextObCountResult.error) {
-      console.error(
-        'Ошибка проверки обязательств следующего месяца:',
-        nextObCountResult.error
-      );
-      setNextMonthObligationsCount(null);
-    } else {
-      setNextMonthObligationsCount(nextObCountResult.count ?? 0);
-    }
-
-    setLoading(false);
-  }, [selectedMonth, showToast]);
+    const results = await queryMonthData(selectedMonth);
+    applyMonthResults(selectedMonth, results);
+  }, [selectedMonth, applyMonthResults]);
 
   useEffect(() => {
-    fetchMonthData();
-  }, [fetchMonthData]);
+    let active = true;
+
+    async function load() {
+      const results = await queryMonthData(selectedMonth);
+      if (!active) return;
+      applyMonthResults(selectedMonth, results);
+    }
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [selectedMonth, applyMonthResults]);
+
+  const rolloverDismissed = useMemo(() => {
+    if (!isHydrated) return true;
+    if (dismissedMonths[selectedMonth]) return true;
+    try {
+      return (
+        window.localStorage.getItem(`dismissed_rollover_${selectedMonth}`) ===
+        '1'
+      );
+    } catch {
+      return false;
+    }
+  }, [isHydrated, dismissedMonths, selectedMonth]);
 
   const metrics = useMemo(
     () => calculateMonthMetrics(transactions, obligations),
@@ -212,7 +270,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     } catch {
       // Игнорируем ошибку доступа к localStorage (например, приватный режим)
     }
-    setRolloverDismissed(true);
+    setDismissedMonths((prev) => ({ ...prev, [selectedMonth]: true }));
   };
 
   const handleRolledOver = async ({
@@ -264,7 +322,10 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           formData.append('text', payload.text);
         }
 
-        formData.append('currentDate', toDateInputValue(new Date()));
+        formData.append(
+          'currentDate',
+          toDateInputValue(getReferenceDateForMonth(selectedMonth))
+        );
 
         const response = await fetch('/api/parse', {
           method: 'POST',
@@ -292,7 +353,10 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           raw_input: rawInput,
           input_method: method,
           obligation_id: null,
-          created_at: getISOFromDateOffset(item.date_offset_days),
+          created_at: getISOFromDateOffset(
+            item.date_offset_days,
+            selectedMonth
+          ),
         }));
 
         const tempPrefix = `temp-${Date.now()}`;
@@ -510,15 +574,27 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             Cashflow
           </span>
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            title={`Выйти (${userEmail})`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E4DD] text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Выйти
-          </button>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/analytics?month=${selectedMonth}`}
+              aria-label="Аналитика"
+              title="Аналитика по месяцам"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E4DD] text-xs font-medium text-[#18181B] hover:bg-[#F7F6F2] transition-colors"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-[#71717A]" />
+              <span>Аналитика</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title={`Выйти (${userEmail})`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E4DD] text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Выйти
+            </button>
+          </div>
         </header>
 
         {/* Переключатель месяцев */}

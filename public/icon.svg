@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#18181B" />
-  <rect x="36" y="36" width="440" height="440" rx="84" fill="#F7F6F2" />
-  <circle cx="256" cy="256" r="144" fill="#2E6F40" />
-  <text x="256" y="314" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="184" font-weight="700" fill="#FFFFFF">₽</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#F7F6F2" />
+  <rect x="16" y="16" width="480" height="480" rx="96" stroke="#E6E4DD" stroke-width="12" />
+  <rect x="132" y="258" width="60" height="122" rx="22" fill="#18181B" />
+  <rect x="226" y="196" width="60" height="184" rx="22" fill="#18181B" />
+  <rect x="320" y="132" width="60" height="248" rx="22" fill="#2E6F40" />
 </svg>
