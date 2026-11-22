@@ -3,6 +3,8 @@ import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import { CATEGORIES, type Category, type TransactionType } from '@/types/database';
 
+export const maxDuration = 60;
+
 interface ParsedTransactionDTO {
   type: TransactionType;
   amount: number;
@@ -22,7 +24,8 @@ const MODEL_CANDIDATES = [
   'gemini-3.5-flash-lite',
 ] as const;
 
-const MODEL_TIMEOUT_MS = 12000;
+const MODEL_TIMEOUT_MS = 40000;
+const FALLBACK_DELAY_MS = 1500;
 const MAX_TEXT_LENGTH = 500;
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 МБ
 
@@ -114,6 +117,10 @@ async function verifySupabaseAuth(req: NextRequest): Promise<boolean> {
   const supabase = createClient(supabaseUrl, supabaseKey);
   const { data, error } = await supabase.auth.getUser(token);
   return !error && Boolean(data.user);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -290,13 +297,16 @@ export async function POST(req: NextRequest) {
     let response: GenerateResult | null = null;
     let lastError: unknown = null;
 
-    for (const model of MODEL_CANDIDATES) {
+    for (let i = 0; i < MODEL_CANDIDATES.length; i++) {
+      const model = MODEL_CANDIDATES[i];
       try {
         response = await callModel(model);
         break;
       } catch (err) {
         lastError = err;
         const status = getApiErrorStatus(err);
+        console.warn(`Сбой модели ${model} (status=${status ?? 'network'}):`, err);
+
         const canFallback =
           status === 503 ||
           status === 429 ||
@@ -305,6 +315,10 @@ export async function POST(req: NextRequest) {
 
         if (!canFallback) {
           throw err;
+        }
+
+        if (i < MODEL_CANDIDATES.length - 1 && (status === 503 || status === 429)) {
+          await sleep(FALLBACK_DELAY_MS);
         }
       }
     }

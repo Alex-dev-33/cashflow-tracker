@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const MAX_RECORDING_SECONDS = 60;
+const TARGET_AUDIO_BITRATE = 32000; // 32 кбит/с: чисто для речи и в 4 раза легче для отправки
 
 interface UseVoiceRecorderOptions {
   disabled: boolean;
@@ -28,6 +29,23 @@ function getSupportedAudioMimeType(): string {
     }
   }
   return '';
+}
+
+function createVoiceMediaRecorder(
+  stream: MediaStream,
+  mimeType: string
+): MediaRecorder {
+  const baseOptions: MediaRecorderOptions = mimeType ? { mimeType } : {};
+  try {
+    return new MediaRecorder(stream, {
+      ...baseOptions,
+      audioBitsPerSecond: TARGET_AUDIO_BITRATE,
+    });
+  } catch {
+    return mimeType
+      ? new MediaRecorder(stream, baseOptions)
+      : new MediaRecorder(stream);
+  }
 }
 
 export function useVoiceRecorder({
@@ -121,9 +139,7 @@ export function useVoiceRecorder({
       mediaStreamRef.current = stream;
 
       const mimeType = getSupportedAudioMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const recorder = createVoiceMediaRecorder(stream, mimeType);
 
       audioChunksRef.current = [];
       cancelRecordingRef.current = false;
