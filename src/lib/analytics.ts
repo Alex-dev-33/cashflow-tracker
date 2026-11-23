@@ -37,8 +37,40 @@ export interface ExpenseSplit {
   discretionaryPct: number;
 }
 
+export interface AnalyticsInsight {
+  tone: 'positive' | 'warning' | 'neutral';
+  headline: string;
+  detail: string | null;
+}
+
+const MONTHS_PREPOSITIONAL = [
+  'январе',
+  'феврале',
+  'марте',
+  'апреле',
+  'мае',
+  'июне',
+  'июле',
+  'августе',
+  'сентябре',
+  'октябре',
+  'ноябре',
+  'декабре',
+] as const;
+
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function formatMonthPrepositional(
+  targetMonth: string,
+  referenceMonth: string
+): string {
+  const [targetYear, targetMonthStr] = targetMonth.split('-');
+  const [refYear] = referenceMonth.split('-');
+  const idx = Number(targetMonthStr) - 1;
+  const name = MONTHS_PREPOSITIONAL[idx] ?? targetMonth;
+  return targetYear !== refYear ? `${name} ${targetYear}` : name;
 }
 
 export function isValidMonthYear(value: string | null): value is string {
@@ -180,6 +212,136 @@ export function buildBurnRateSeries(
     maxValue,
     defaultSelectedDay,
     maxDays,
+  };
+}
+
+export function buildAnalyticsInsight(
+  monthA: string,
+  txA: Transaction[],
+  monthB: string,
+  txB: Transaction[],
+  compareDay: number
+): AnalyticsInsight {
+  if (monthA === monthB) {
+    return {
+      tone: 'neutral',
+      headline: 'Выбран один и тот же месяц',
+      detail: 'Выберите другой период справа, чтобы увидеть сравнение темпа трат.',
+    };
+  }
+
+  const currentMonth = getCurrentMonthYear();
+  const daysInA = getDaysInMonth(monthA);
+  const isPartialMonthA = monthA === currentMonth && compareDay < daysInA;
+  const maxDayForFilter = isPartialMonthA ? compareDay : 31;
+
+  const byCatA = new Map<Category, number>();
+  const byCatB = new Map<Category, number>();
+  let totalA = 0;
+  let totalB = 0;
+
+  for (const tx of txA) {
+    if (tx.type !== 'expense') continue;
+    const day = new Date(tx.created_at).getDate();
+    if (day > maxDayForFilter) continue;
+    const amount = Number(tx.amount) || 0;
+    totalA += amount;
+    byCatA.set(tx.category, (byCatA.get(tx.category) ?? 0) + amount);
+  }
+
+  for (const tx of txB) {
+    if (tx.type !== 'expense') continue;
+    const day = new Date(tx.created_at).getDate();
+    if (day > maxDayForFilter) continue;
+    const amount = Number(tx.amount) || 0;
+    totalB += amount;
+    byCatB.set(tx.category, (byCatB.get(tx.category) ?? 0) + amount);
+  }
+
+  totalA = round2(totalA);
+  totalB = round2(totalB);
+
+  const monthBPrep = formatMonthPrepositional(monthB, monthA);
+  const monthAPrep = formatMonthPrepositional(monthA, monthB);
+  const prefix = isPartialMonthA
+    ? `К ${compareDay}-му числу`
+    : `В ${monthAPrep}`;
+
+  if (totalA === 0 && totalB === 0) {
+    return {
+      tone: 'neutral',
+      headline: 'За выбранные периоды расходов пока нет',
+      detail: 'Как только появятся траты, здесь появится краткий разбор динамики.',
+    };
+  }
+
+  if (totalB === 0 && totalA > 0) {
+    let topCat: Category | null = null;
+    let topVal = 0;
+    for (const [cat, val] of byCatA.entries()) {
+      if (val > topVal) {
+        topVal = val;
+        topCat = cat;
+      }
+    }
+    return {
+      tone: 'neutral',
+      headline: `${prefix} траты начались, а в ${monthBPrep} за этот срок расходов не было`,
+      detail: topCat ? `Крупнейшая категория — «${topCat}».` : null,
+    };
+  }
+
+  if (totalA === 0 && totalB > 0) {
+    return {
+      tone: 'positive',
+      headline: `${prefix} расходов пока нет`,
+      detail: `В ${monthBPrep} к этому моменту траты уже были — хороший запас по темпу.`,
+    };
+  }
+
+  const diffRub = round2(totalA - totalB);
+  const pct = Math.round((Math.abs(diffRub) / totalB) * 100);
+
+  // Ищем категорию, давшую максимальный вклад в ту же сторону, что и общее отклонение
+  let driverCategory: Category | null = null;
+  let maxDriverMagnitude = 0;
+
+  for (const cat of CATEGORIES) {
+    if (cat === 'Доходы') continue;
+    const diffCat = (byCatA.get(cat) ?? 0) - (byCatB.get(cat) ?? 0);
+    if (diffRub > 0 && diffCat > maxDriverMagnitude) {
+      maxDriverMagnitude = diffCat;
+      driverCategory = cat;
+    } else if (diffRub < 0 && -diffCat > maxDriverMagnitude) {
+      maxDriverMagnitude = -diffCat;
+      driverCategory = cat;
+    }
+  }
+
+  if (pct < 3) {
+    return {
+      tone: 'neutral',
+      headline: `${prefix} темп трат почти совпадает с тем, что было в ${monthBPrep}`,
+      detail: 'Отклонение менее 3% — расходы идут в привычном ритме.',
+    };
+  }
+
+  if (diffRub < 0) {
+    return {
+      tone: 'positive',
+      headline: `${prefix} потрачено на ${pct}% меньше, чем в ${monthBPrep}`,
+      detail: driverCategory
+        ? `Основную экономию дала категория «${driverCategory}».`
+        : null,
+    };
+  }
+
+  return {
+    tone: 'warning',
+    headline: `${prefix} потрачено на ${pct}% больше, чем в ${monthBPrep}`,
+    detail: driverCategory
+      ? `Основной вклад в рост — категория «${driverCategory}».`
+      : null,
   };
 }
 

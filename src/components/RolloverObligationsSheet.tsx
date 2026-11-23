@@ -1,14 +1,14 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { X, Check, Loader2 } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { Obligation } from '@/types/database';
-import {
-  formatMonthYearRu,
-  formatRub,
-  formatTargetMonthLabel,
-} from '@/lib/format';
+import { formatMonthYearRu, formatTargetMonthLabel } from '@/lib/format';
+import { getCategoryMeta } from '@/lib/categories';
+import { triggerHaptic } from '@/lib/haptics';
+import { AmountText } from '@/components/AmountText';
+import { BottomSheet } from '@/components/BottomSheet';
 
 export interface RolloverResult {
   insertedTitles: string[];
@@ -30,13 +30,23 @@ function makeDedupeKey(title: string, dueDay: number): string {
 }
 
 export function RolloverObligationsSheet(props: RolloverObligationsSheetProps) {
-  if (!props.isOpen) return null;
+  const targetLabel = useMemo(
+    () => formatTargetMonthLabel(props.sourceMonth, props.targetMonth),
+    [props.sourceMonth, props.targetMonth]
+  );
 
   return (
-    <RolloverObligationsSheetContent
-      key={`${props.sourceMonth}-${props.obligations.length}`}
-      {...props}
-    />
+    <BottomSheet
+      isOpen={props.isOpen}
+      onClose={props.onClose}
+      title={`Перенести на ${targetLabel}`}
+    >
+      <RolloverObligationsSheetContent
+        key={`${props.sourceMonth}-${props.obligations.length}`}
+        {...props}
+        targetLabel={targetLabel}
+      />
+    </BottomSheet>
   );
 }
 
@@ -44,19 +54,15 @@ function RolloverObligationsSheetContent({
   onClose,
   sourceMonth,
   targetMonth,
+  targetLabel,
   obligations,
   onRolledOver,
-}: RolloverObligationsSheetProps) {
+}: RolloverObligationsSheetProps & { targetLabel: string }) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => new Set(obligations.map((ob) => ob.id))
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const targetLabel = useMemo(
-    () => formatTargetMonthLabel(sourceMonth, targetMonth),
-    [sourceMonth, targetMonth]
-  );
 
   const selectedObligations = useMemo(
     () => obligations.filter((ob) => selectedIds.has(ob.id)),
@@ -162,6 +168,7 @@ function RolloverObligationsSheetContent({
       onClose();
     } catch (err) {
       console.error('Ошибка переноса обязательств:', err);
+      triggerHaptic('error');
       setError('Не удалось перенести обязательства. Попробуйте ещё раз.');
     } finally {
       setSubmitting(false);
@@ -169,127 +176,125 @@ function RolloverObligationsSheetContent({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[1px]"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md bg-[#FFFFFF] border-t border-x border-[#E6E4DD] rounded-t-3xl p-5 pb-7 max-h-[90vh] flex flex-col shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-1">
-          <h2 className="text-base font-semibold text-[#18181B]">
-            Перенести на {targetLabel}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-full text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <>
+      <p className="text-xs text-[#71717A] -mt-1.5 mb-4 shrink-0">
+        Из периода «{formatMonthYearRu(sourceMonth)}». Снимите галочку с разовых
+        платежей — дубликаты будут пропущены автоматически.
+      </p>
+
+      {error && (
+        <div className="mb-3 p-3 rounded-xl bg-[#C2410C]/10 border border-[#C2410C]/20 text-xs text-[#C2410C] shrink-0">
+          {error}
         </div>
+      )}
 
-        <p className="text-xs text-[#71717A] mb-4">
-          Из периода «{formatMonthYearRu(sourceMonth)}». Снимите галочку с разовых платежей — дубликаты будут пропущены автоматически.
-        </p>
+      <div className="flex items-center justify-between text-xs mb-2 px-1 shrink-0">
+        <button
+          type="button"
+          onClick={toggleAll}
+          className="font-medium text-[#18181B] hover:text-[#71717A] transition-colors cursor-pointer"
+        >
+          {allSelected ? 'Снять всё' : 'Выбрать всё'}
+        </button>
+        <span className="text-[#71717A]">
+          Выбрано:{' '}
+          <span className="tabular-nums font-semibold text-[#18181B]">
+            {selectedObligations.length}
+          </span>{' '}
+          ·{' '}
+          <AmountText
+            amount={selectedTotal}
+            sign="none"
+            className="font-semibold text-[#18181B]"
+          />
+        </span>
+      </div>
 
-        {error && (
-          <div className="mb-3 p-3 rounded-xl bg-[#C2410C]/10 border border-[#C2410C]/20 text-xs text-[#C2410C]">
-            {error}
-          </div>
-        )}
+      <div className="min-h-0 flex-1 overflow-y-auto bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] mb-4">
+        {obligations.map((ob) => {
+          const checked = selectedIds.has(ob.id);
+          const meta = getCategoryMeta(ob.category);
+          const CategoryIcon = meta.icon;
 
-        <div className="flex items-center justify-between text-xs mb-2 px-1">
-          <button
-            type="button"
-            onClick={toggleAll}
-            className="font-medium text-[#18181B] hover:text-[#71717A] transition-colors cursor-pointer"
-          >
-            {allSelected ? 'Снять всё' : 'Выбрать всё'}
-          </button>
-          <span className="text-[#71717A]">
-            Выбрано:{' '}
-            <span className="font-mono font-semibold text-[#18181B]">
-              {selectedObligations.length}
-            </span>{' '}
-            ·{' '}
-            <span className="font-mono font-semibold text-[#18181B]">
-              {formatRub(selectedTotal)}
-            </span>
-          </span>
-        </div>
-
-        <div className="overflow-y-auto bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] mb-4">
-          {obligations.map((ob) => {
-            const checked = selectedIds.has(ob.id);
-            return (
-              <button
-                key={ob.id}
-                type="button"
-                onClick={() => toggleItem(ob.id)}
-                className="w-full px-3.5 py-3 flex items-center gap-3 text-left hover:bg-[#FFFFFF]/70 transition-colors cursor-pointer"
+          return (
+            <button
+              key={ob.id}
+              type="button"
+              onClick={() => toggleItem(ob.id)}
+              className="w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-[#FFFFFF]/70 transition-colors cursor-pointer"
+            >
+              <span
+                className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                  checked
+                    ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
+                    : 'bg-[#FFFFFF] border-[#C8C5BC]'
+                }`}
               >
-                <span
-                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                    checked
-                      ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
-                      : 'bg-[#FFFFFF] border-[#C8C5BC]'
-                  }`}
-                >
-                  {checked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                </span>
+                {checked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+              </span>
 
-                <div className="min-w-0 flex-1">
-                  <div
-                    className={`text-sm font-medium truncate ${
-                      checked ? 'text-[#18181B]' : 'text-[#71717A]'
-                    }`}
-                  >
-                    {ob.title}
-                  </div>
-                  <div className="text-xs text-[#71717A] mt-0.5 flex items-center gap-1.5">
-                    <span>до {ob.due_day}-го</span>
-                    <span>•</span>
-                    <span className="truncate">{ob.category}</span>
-                  </div>
-                </div>
+              <span
+                className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center transition-opacity ${
+                  meta.bgClass
+                } ${meta.textClass} ${checked ? '' : 'opacity-45'}`}
+              >
+                <CategoryIcon className="w-4 h-4" />
+              </span>
 
-                <span
-                  className={`font-mono text-sm font-semibold whitespace-nowrap ${
+              <div className="min-w-0 flex-1">
+                <div
+                  className={`text-sm font-medium truncate ${
                     checked ? 'text-[#18181B]' : 'text-[#71717A]'
                   }`}
                 >
-                  {formatRub(Number(ob.amount))}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  {ob.title}
+                </div>
+                <div className="text-xs text-[#71717A] mt-0.5 flex items-center gap-1.5">
+                  <span>до {ob.due_day}-го</span>
+                  <span className="text-[#C8C5BC]">·</span>
+                  <span className="truncate">{ob.category}</span>
+                </div>
+              </div>
 
-        <button
-          type="button"
-          disabled={selectedObligations.length === 0 || submitting}
-          onClick={handleConfirm}
-          className="w-full py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {submitting ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Переносим...
-            </>
-          ) : (
-            <>
-              <span>Перенести ({selectedObligations.length})</span>
-              {selectedObligations.length > 0 && (
-                <span className="font-mono text-xs opacity-80">
-                  · {formatRub(selectedTotal)}
-                </span>
-              )}
-            </>
-          )}
-        </button>
+              <AmountText
+                amount={Number(ob.amount)}
+                sign="none"
+                className={`text-sm font-semibold whitespace-nowrap ${
+                  checked ? 'text-[#18181B]' : 'text-[#71717A]'
+                }`}
+              />
+            </button>
+          );
+        })}
       </div>
-    </div>
+
+      <button
+        type="button"
+        disabled={selectedObligations.length === 0 || submitting}
+        onClick={handleConfirm}
+        className="w-full py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+      >
+        {submitting ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Переносим...
+          </>
+        ) : (
+          <>
+            <span>Перенести ({selectedObligations.length})</span>
+            {selectedObligations.length > 0 && (
+              <span className="text-xs opacity-80">
+                ·{' '}
+                <AmountText
+                  amount={selectedTotal}
+                  sign="none"
+                  currencyClassName="opacity-75"
+                />
+              </span>
+            )}
+          </>
+        )}
+      </button>
+    </>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, FormEvent, KeyboardEvent } from 'react';
-import { X, Trash2, Loader2, Sparkles, SlidersHorizontal } from 'lucide-react';
+import { Trash2, Loader2, Sparkles, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import {
   CATEGORIES,
@@ -14,6 +14,8 @@ import {
   getDefaultDateForMonth,
   toDateInputValue,
 } from '@/lib/format';
+import { triggerHaptic } from '@/lib/haptics';
+import { BottomSheet } from '@/components/BottomSheet';
 
 interface TransactionSheetProps {
   isOpen: boolean;
@@ -27,13 +29,20 @@ interface TransactionSheetProps {
 type SheetMode = 'ai' | 'manual';
 
 export function TransactionSheet(props: TransactionSheetProps) {
-  if (!props.isOpen) return null;
+  const isEditing = Boolean(props.transactionToEdit);
 
   return (
-    <TransactionSheetContent
-      key={`${props.transactionToEdit?.id ?? 'new'}-${props.selectedMonth}`}
-      {...props}
-    />
+    <BottomSheet
+      isOpen={props.isOpen}
+      onClose={props.onClose}
+      title={isEditing ? 'Редактировать операцию' : 'Добавить операцию'}
+      contentClassName="px-5 pb-7 overflow-y-auto"
+    >
+      <TransactionSheetContent
+        key={`${props.transactionToEdit?.id ?? 'new'}-${props.selectedMonth}`}
+        {...props}
+      />
+    </BottomSheet>
   );
 }
 
@@ -84,6 +93,7 @@ function TransactionSheetContent({
     if (e) e.preventDefault();
     const cleaned = aiText.trim();
     if (!cleaned) {
+      triggerHaptic('error');
       setError('Напишите хотя бы одну операцию и сумму');
       return;
     }
@@ -113,12 +123,14 @@ function TransactionSheetContent({
 
     const parsedAmount = Number(amount.replace(',', '.').trim());
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      triggerHaptic('error');
       setError('Введите корректную сумму больше 0');
       return;
     }
 
     const cleanTitle = title.trim();
     if (!cleanTitle) {
+      triggerHaptic('error');
       setError('Укажите короткое название операции');
       return;
     }
@@ -158,6 +170,7 @@ function TransactionSheetContent({
       onClose();
     } catch (err) {
       console.error(err);
+      triggerHaptic('error');
       setError('Не удалось сохранить операцию. Попробуйте еще раз.');
     } finally {
       setSubmitting(false);
@@ -177,10 +190,12 @@ function TransactionSheetContent({
 
       if (deleteError) throw deleteError;
 
+      triggerHaptic('light');
       await onSaved();
       onClose();
     } catch (err) {
       console.error(err);
+      triggerHaptic('error');
       setError('Не удалось удалить операцию.');
     } finally {
       setDeleting(false);
@@ -188,256 +203,237 @@ function TransactionSheetContent({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[1px]"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md bg-[#FFFFFF] border-t border-x border-[#E6E4DD] rounded-t-3xl p-5 pb-7 max-h-[90vh] overflow-y-auto shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Заголовок шторки */}
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-semibold text-[#18181B]">
-            {isEditing ? 'Редактировать операцию' : 'Добавить операцию'}
-          </h2>
+    <div>
+      {/* Переключатель режима: ИИ-строка / Вручную (только при создании) */}
+      {!isEditing && (
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E6E4DD] mb-4">
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-full text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] transition-colors cursor-pointer"
+            onClick={() => {
+              setMode('ai');
+              setError(null);
+            }}
+            className={`py-2 text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              mode === 'ai'
+                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
           >
-            <X className="w-5 h-5" />
+            <Sparkles className="w-3.5 h-3.5 text-[#2E6F40]" />
+            ИИ-строка
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('manual');
+              setError(null);
+            }}
+            className={`py-2 text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              mode === 'manual'
+                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Вручную
           </button>
         </div>
+      )}
 
-        {/* Переключатель режима: ИИ-строка / Вручную (только при создании) */}
-        {!isEditing && (
-          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E6E4DD] mb-4">
+      {error && (
+        <div className="mb-4 p-3 rounded-xl bg-[#C2410C]/10 border border-[#C2410C]/20 text-xs text-[#C2410C]">
+          {error}
+        </div>
+      )}
+
+      {/* РЕЖИМ 1: Умная ИИ-строка */}
+      {!isEditing && mode === 'ai' ? (
+        <form onSubmit={handleAiSubmit} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-[#71717A] mb-1.5">
+              Напишите своими словами (можно сразу несколько)
+            </label>
+            <textarea
+              rows={3}
+              autoFocus
+              value={aiText}
+              onChange={(e) => setAiText(e.target.value)}
+              onKeyDown={handleAiKeyDown}
+              disabled={aiLoading}
+              placeholder={
+                'Например: Кофе 350 и такси 420\nИли: Вчера продукты в Пятёрочке 2150\nИли: Пришёл аванс 30000'
+              }
+              className="w-full px-3.5 py-3 bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] resize-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={aiLoading || !aiText.trim()}
+            className="w-full py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {aiLoading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Распознаём...
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                Распознать и сохранить
+              </>
+            )}
+          </button>
+        </form>
+      ) : (
+        /* РЕЖИМ 2: Ручная форма (создание или редактирование) */
+        <form onSubmit={handleManualSubmit} className="space-y-3.5">
+          {/* Переключатель Расход / Доход */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E6E4DD]">
             <button
               type="button"
-              onClick={() => {
-                setMode('ai');
-                setError(null);
-              }}
-              className={`py-2 text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                mode === 'ai'
-                  ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+              onClick={() => handleTypeChange('expense')}
+              className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+                type === 'expense'
+                  ? 'bg-[#FFFFFF] text-[#C2410C] shadow-xs border border-[#E6E4DD]'
                   : 'text-[#71717A] hover:text-[#18181B]'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#2E6F40]" />
-              ИИ-строка
+              Расход
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode('manual');
-                setError(null);
-              }}
-              className={`py-2 text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                mode === 'manual'
-                  ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+              onClick={() => handleTypeChange('income')}
+              className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+                type === 'income'
+                  ? 'bg-[#FFFFFF] text-[#2E6F40] shadow-xs border border-[#E6E4DD]'
                   : 'text-[#71717A] hover:text-[#18181B]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Вручную
+              Доход
             </button>
           </div>
-        )}
 
-        {error && (
-          <div className="mb-4 p-3 rounded-xl bg-[#C2410C]/10 border border-[#C2410C]/20 text-xs text-[#C2410C]">
-            {error}
+          {/* Сумма */}
+          <div>
+            <label className="block text-xs font-medium text-[#71717A] mb-1">
+              Сумма (₽)
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              required
+              autoFocus={!isEditing}
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0"
+              className="w-full px-3.5 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl tabular-nums text-xl font-semibold text-[#18181B] placeholder:text-[#71717A]/50 focus:outline-none focus:border-[#18181B]"
+            />
           </div>
-        )}
 
-        {/* РЕЖИМ 1: Умная ИИ-строка */}
-        {!isEditing && mode === 'ai' ? (
-          <form onSubmit={handleAiSubmit} className="space-y-3.5">
+          {/* Название */}
+          <div>
+            <label className="block text-xs font-medium text-[#71717A] mb-1">
+              Название
+            </label>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={
+                type === 'income'
+                  ? 'Например: Аванс'
+                  : 'Например: Кофе и круассан'
+              }
+              className="w-full px-3.5 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B]"
+            />
+          </div>
+
+          {/* Категория и Дата */}
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#71717A] mb-1.5">
-                Напишите своими словами (можно сразу несколько)
+              <label className="block text-xs font-medium text-[#71717A] mb-1">
+                Категория
               </label>
-              <textarea
-                rows={3}
-                autoFocus
-                value={aiText}
-                onChange={(e) => setAiText(e.target.value)}
-                onKeyDown={handleAiKeyDown}
-                disabled={aiLoading}
-                placeholder={'Например: Кофе 350 и такси 420\nИли: Вчера продукты в Пятёрочке 2150\nИли: Пришёл аванс 30000'}
-                className="w-full px-3.5 py-3 bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] resize-none"
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as Category)}
+                className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] focus:outline-none focus:border-[#18181B]"
+              >
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#71717A] mb-1">
+                Дата
+              </label>
+              <input
+                type="date"
+                required
+                value={dateStr}
+                onChange={(e) => setDateStr(e.target.value)}
+                className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] focus:outline-none focus:border-[#18181B]"
               />
             </div>
+          </div>
+
+          {transactionToEdit?.raw_input && (
+            <div className="p-3 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-xs text-[#71717A]">
+              <span className="font-medium text-[#18181B]">Исходная фраза:</span>{' '}
+              «{transactionToEdit.raw_input}»
+            </div>
+          )}
+
+          {transactionToEdit?.obligation_id && (
+            <div className="p-3 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-xs text-[#71717A]">
+              Эта операция создана оплатой обязательства. Если удалить её,
+              обязательство автоматически снова станет неоплаченным.
+            </div>
+          )}
+
+          {/* Кнопки действий */}
+          <div className="pt-2 flex items-center gap-2.5">
+            {isEditing && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting || submitting}
+                title="Удалить операцию"
+                className="p-3 rounded-xl border border-[#C2410C]/30 bg-[#C2410C]/10 text-[#C2410C] hover:bg-[#C2410C]/15 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {deleting ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-5 h-5" />
+                )}
+              </button>
+            )}
 
             <button
               type="submit"
-              disabled={aiLoading || !aiText.trim()}
-              className="w-full py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting || deleting}
+              className="flex-1 py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
-              {aiLoading ? (
+              {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Распознаём...
+                  Сохраняем...
                 </>
+              ) : isEditing ? (
+                'Сохранить изменения'
               ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  Распознать и сохранить
-                </>
+                'Добавить операцию'
               )}
             </button>
-          </form>
-        ) : (
-          /* РЕЖИМ 2: Ручная форма (создание или редактирование) */
-          <form onSubmit={handleManualSubmit} className="space-y-3.5">
-            {/* Переключатель Расход / Доход */}
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E6E4DD]">
-              <button
-                type="button"
-                onClick={() => handleTypeChange('expense')}
-                className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
-                  type === 'expense'
-                    ? 'bg-[#FFFFFF] text-[#C2410C] shadow-xs border border-[#E6E4DD]'
-                    : 'text-[#71717A] hover:text-[#18181B]'
-                }`}
-              >
-                Расход
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTypeChange('income')}
-                className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
-                  type === 'income'
-                    ? 'bg-[#FFFFFF] text-[#2E6F40] shadow-xs border border-[#E6E4DD]'
-                    : 'text-[#71717A] hover:text-[#18181B]'
-                }`}
-              >
-                Доход
-              </button>
-            </div>
-
-            {/* Сумма */}
-            <div>
-              <label className="block text-xs font-medium text-[#71717A] mb-1">
-                Сумма (₽)
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                required
-                autoFocus={!isEditing}
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="0"
-                className="w-full px-3.5 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl font-mono text-xl font-semibold text-[#18181B] placeholder:text-[#71717A]/50 focus:outline-none focus:border-[#18181B]"
-              />
-            </div>
-
-            {/* Название */}
-            <div>
-              <label className="block text-xs font-medium text-[#71717A] mb-1">
-                Название
-              </label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={
-                  type === 'income'
-                    ? 'Например: Аванс'
-                    : 'Например: Кофе и круассан'
-                }
-                className="w-full px-3.5 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B]"
-              />
-            </div>
-
-            {/* Категория и Дата */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-[#71717A] mb-1">
-                  Категория
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as Category)}
-                  className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] focus:outline-none focus:border-[#18181B]"
-                >
-                  {CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#71717A] mb-1">
-                  Дата
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={dateStr}
-                  onChange={(e) => setDateStr(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] focus:outline-none focus:border-[#18181B]"
-                />
-              </div>
-            </div>
-
-            {transactionToEdit?.raw_input && (
-              <div className="p-3 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-xs text-[#71717A]">
-                <span className="font-medium text-[#18181B]">Исходная фраза:</span>{' '}
-                «{transactionToEdit.raw_input}»
-              </div>
-            )}
-
-            {transactionToEdit?.obligation_id && (
-              <div className="p-3 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-xs text-[#71717A]">
-                Эта операция создана оплатой обязательства. Если удалить её, обязательство автоматически снова станет неоплаченным.
-              </div>
-            )}
-
-            {/* Кнопки действий */}
-            <div className="pt-2 flex items-center gap-2.5">
-              {isEditing && (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={deleting || submitting}
-                  title="Удалить операцию"
-                  className="p-3 rounded-xl border border-[#C2410C]/30 bg-[#C2410C]/10 text-[#C2410C] hover:bg-[#C2410C]/15 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  {deleting ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-5 h-5" />
-                  )}
-                </button>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting || deleting}
-                className="flex-1 py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Сохраняем...
-                  </>
-                ) : isEditing ? (
-                  'Сохранить изменения'
-                ) : (
-                  'Добавить операцию'
-                )}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

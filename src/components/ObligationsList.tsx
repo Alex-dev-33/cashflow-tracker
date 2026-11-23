@@ -8,7 +8,9 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import type { Obligation } from '@/types/database';
-import { formatMonthYearRu, formatRub } from '@/lib/format';
+import { formatMonthYearRu } from '@/lib/format';
+import { getCategoryMeta } from '@/lib/categories';
+import { AmountText } from '@/components/AmountText';
 
 interface ObligationsListProps {
   selectedMonth: string;
@@ -45,68 +47,86 @@ export function ObligationsList({
       </button>
 
       {obligations.length === 0 ? (
-        <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-8 text-center">
-          <CalendarClock className="w-8 h-8 text-[#71717A]/50 mx-auto mb-2" />
-          <p className="text-sm font-medium text-[#18181B]">
+        <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl p-8 text-center shadow-xs">
+          <div className="w-12 h-12 rounded-2xl bg-[#F4F2EC] flex items-center justify-center mx-auto mb-3">
+            <CalendarClock className="w-6 h-6 text-[#71717A]/70" />
+          </div>
+          <p className="text-sm font-semibold text-[#18181B]">
             Обязательств на этот месяц нет
           </p>
-          <p className="text-xs text-[#71717A] mt-1">
-            Добавьте регулярные платежи, чтобы метрика «Свободно» учитывала их заранее.
+          <p className="text-xs text-[#71717A] mt-1 leading-relaxed">
+            Добавьте регулярные платежи, чтобы метрика «Свободно» учитывала их
+            заранее.
           </p>
         </div>
       ) : (
         <>
-          <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] overflow-hidden shadow-xs">
+          <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl divide-y divide-[#F2EFE8] overflow-hidden shadow-xs">
             {obligations.map((ob) => {
               const isPayingThis = payingId === ob.id;
+              const meta = getCategoryMeta(ob.category);
+              const CategoryIcon = meta.icon;
+
               return (
                 <div
                   key={ob.id}
-                  className={`px-4 py-3 flex items-center justify-between gap-3 ${
-                    ob.is_paid ? 'bg-[#F7F6F2]/50' : ''
+                  className={`px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+                    ob.is_paid ? 'bg-[#FAF9F5]/80' : ''
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => onEditObligation(ob)}
-                    className="min-w-0 flex-1 text-left cursor-pointer"
+                    className="min-w-0 flex-1 flex items-center gap-3 text-left cursor-pointer"
                   >
-                    <div
-                      className={`text-sm font-medium truncate ${
-                        ob.is_paid
-                          ? 'text-[#71717A] line-through'
-                          : 'text-[#18181B]'
-                      }`}
+                    <span
+                      className={`w-10 h-10 rounded-2xl shrink-0 flex items-center justify-center transition-opacity ${
+                        meta.bgClass
+                      } ${meta.textClass} ${ob.is_paid ? 'opacity-45' : ''}`}
                     >
-                      {ob.title}
-                    </div>
-                    <div className="text-xs text-[#71717A] mt-0.5 flex items-center gap-1.5">
-                      <span>до {ob.due_day}-го</span>
-                      <span>•</span>
-                      <span className="truncate">{ob.category}</span>
+                      <CategoryIcon className="w-[18px] h-[18px]" />
+                    </span>
+
+                    <div className="min-w-0">
+                      <div
+                        className={`text-[14px] font-medium truncate leading-snug ${
+                          ob.is_paid
+                            ? 'text-[#71717A] line-through'
+                            : 'text-[#18181B]'
+                        }`}
+                      >
+                        {ob.title}
+                      </div>
+                      <div className="text-xs text-[#71717A] mt-0.5 flex items-center gap-1.5">
+                        <span className="shrink-0">до {ob.due_day}-го</span>
+                        <span className="text-[#C8C5BC]">·</span>
+                        <span className="truncate">{ob.category}</span>
+                      </div>
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span
-                      className={`font-mono text-sm font-semibold ${
+                  <div className="flex items-center gap-2 shrink-0">
+                    <AmountText
+                      amount={Number(ob.amount)}
+                      sign="none"
+                      className={`text-[14px] font-semibold ${
                         ob.is_paid ? 'text-[#71717A]' : 'text-[#C2410C]'
                       }`}
-                    >
-                      {formatRub(Number(ob.amount))}
-                    </span>
+                    />
 
                     {ob.is_paid ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#2E6F40]/10 text-[#2E6F40] text-xs font-medium">
-                        <Check className="w-3.5 h-3.5" />
-                        Оплачено
+                      <span
+                        title="Оплачено"
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#E7F0E9] text-[#2E6F40]"
+                      >
+                        <Check className="w-4 h-4 stroke-[2.25]" />
                       </span>
                     ) : (
                       <button
                         type="button"
                         disabled={Boolean(payingId)}
                         onClick={() => onPayObligation(ob)}
-                        className="px-3 py-1.5 rounded-xl bg-[#18181B] text-[#FFFFFF] text-xs font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors cursor-pointer flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-xl bg-[#18181B] text-[#FFFFFF] text-xs font-medium hover:bg-[#18181B]/90 active:scale-95 disabled:opacity-50 transition-all cursor-pointer flex items-center gap-1"
                       >
                         {isPayingThis ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />

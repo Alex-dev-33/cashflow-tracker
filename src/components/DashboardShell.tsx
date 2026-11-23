@@ -8,15 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import Link from 'next/link';
-import {
-  BarChart3,
-  ChevronLeft,
-  ChevronRight,
-  Loader2,
-  LogOut,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, LogOut, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
   Category,
@@ -40,7 +32,11 @@ import {
   shiftMonthYear,
   toDateInputValue,
 } from '@/lib/format';
+import { triggerHaptic } from '@/lib/haptics';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
+import { AppHeader } from '@/components/AppHeader';
+import { AmountText } from '@/components/AmountText';
+import { HistorySkeleton, ObligationsSkeleton } from '@/components/Skeletons';
 import { HistoryList } from '@/components/HistoryList';
 import { ObligationsList } from '@/components/ObligationsList';
 import { BottomDock, type ToastState } from '@/components/BottomDock';
@@ -279,6 +275,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     targetLabel,
   }: RolloverResult) => {
     await fetchMonthData();
+    triggerHaptic('success');
 
     if (insertedTitles.length === 0) {
       showToast(`Все выбранные платежи уже есть в «${targetLabel}»`);
@@ -338,6 +335,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         const data = (await response.json()) as ParseApiResponse;
 
         if (!response.ok || data.error || !data.transactions?.length) {
+          triggerHaptic('error');
           showToast(data.error || 'Не удалось распознать операцию', {
             isError: true,
           });
@@ -378,6 +376,8 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           );
           setActiveTab('history');
         }
+
+        triggerHaptic('success');
 
         const firstItem = optimisticItems[0];
         const summaryText =
@@ -432,12 +432,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             const tempIds = new Set(optimisticItems.map((t) => t.id));
             setTransactions((prev) => prev.filter((t) => !tempIds.has(t.id)));
           }
+          triggerHaptic('error');
           showToast('Не удалось сохранить операцию в базу', { isError: true });
         });
 
         return true;
       } catch (err) {
         console.error('Ошибка запроса /api/parse:', err);
+        triggerHaptic('error');
         showToast('Нет связи с сервером распознавания', { isError: true });
         return false;
       }
@@ -458,6 +460,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const {
     isRecording,
     recordingSeconds,
+    audioLevels,
     toggleRecording,
     cancelRecording,
   } = useVoiceRecorder({
@@ -510,10 +513,12 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         throw obError;
       }
 
+      triggerHaptic('success');
       showToast(`Оплачено: ${ob.title}`);
       await fetchMonthData();
     } catch (err) {
       console.error(err);
+      triggerHaptic('error');
       showToast('Ошибка при оплате обязательства', { isError: true });
     } finally {
       setPayingId(null);
@@ -567,48 +572,38 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-[#18181B]">
-      <div className="max-w-md mx-auto min-h-screen flex flex-col px-4 pt-4 pb-28">
-        {/* Верхняя строка */}
-        <header className="flex items-center justify-between mb-4">
-          <span className="text-base font-semibold tracking-tight text-[#18181B]">
-            Cashflow
-          </span>
+      <div className="max-w-md mx-auto min-h-screen flex flex-col px-4 pt-3 pb-28">
+        {/* Единая шапка с сегментированным переключателем */}
+        <div className="mb-4">
+          <AppHeader
+            analyticsHref={`/analytics?month=${selectedMonth}`}
+            rightSlot={
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={`Выйти (${userEmail})`}
+                aria-label={`Выйти (${userEmail})`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#71717A] hover:bg-[#EAE8E1]/80 hover:text-[#18181B] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span className="hidden sm:inline">Выйти</span>
+              </button>
+            }
+          />
+        </div>
 
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/analytics?month=${selectedMonth}`}
-              aria-label="Аналитика"
-              title="Аналитика по месяцам"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E4DD] text-xs font-medium text-[#18181B] hover:bg-[#F7F6F2] transition-colors"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-[#71717A]" />
-              <span>Аналитика</span>
-            </Link>
-
-            <button
-              type="button"
-              onClick={handleSignOut}
-              title={`Выйти (${userEmail})`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E4DD] text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Выйти
-            </button>
-          </div>
-        </header>
-
-        {/* Переключатель месяцев */}
-        <div className="flex items-center justify-between bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl px-2 py-1.5 mb-3 shadow-xs">
+        {/* Лёгкий переключатель месяцев */}
+        <div className="flex items-center justify-between px-1 mb-3">
           <button
             type="button"
             onClick={() => setSelectedMonth((m) => shiftMonthYear(m, -1))}
             aria-label="Предыдущий месяц"
-            className="p-2 rounded-xl text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#71717A] hover:bg-[#EAE8E1] hover:text-[#18181B] active:scale-95 transition-all cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
 
-          <span className="text-sm font-semibold text-[#18181B] select-none">
+          <span className="text-[15px] font-semibold tracking-tight text-[#18181B] select-none">
             {formatMonthYearRu(selectedMonth)}
           </span>
 
@@ -616,7 +611,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             type="button"
             onClick={() => setSelectedMonth((m) => shiftMonthYear(m, 1))}
             aria-label="Следующий месяц"
-            className="p-2 rounded-xl text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#71717A] hover:bg-[#EAE8E1] hover:text-[#18181B] active:scale-95 transition-all cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -629,13 +624,15 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
               <p className="text-xs leading-relaxed text-[#18181B]">
                 <span className="font-semibold">Конец месяца:</span> перенести
                 постоянные платежи (
-                <span className="font-mono font-medium">
+                <span className="tabular-nums font-medium">
                   {obligations.length} шт.
                 </span>{' '}
                 на{' '}
-                <span className="font-mono font-medium">
-                  {formatRub(totalObligationsAmount)}
-                </span>
+                <AmountText
+                  amount={totalObligationsAmount}
+                  sign="none"
+                  className="font-medium"
+                />
                 ) на {nextMonthLabel}?
               </p>
 
@@ -659,59 +656,80 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           </div>
         )}
 
-        {/* Карточка 4 метрик */}
-        <section className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-5 shadow-xs mb-4">
-          <div className="flex items-baseline justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-[#71717A]">
-              Свободно
-            </span>
-            {metrics.unpaidObligations > 0 && (
-              <span className="text-xs text-[#C2410C] font-medium">
-                К оплате:{' '}
-                <span className="font-mono">
-                  {formatRub(metrics.unpaidObligations)}
-                </span>
+        {/* Главная графитовая карточка капитала + отдельная сводка */}
+        <div className="space-y-2.5 mb-5">
+          <section className="relative overflow-hidden bg-gradient-to-br from-[#232327] via-[#18181B] to-[#131316] text-[#FAF9F6] rounded-3xl px-5 py-5 shadow-lg shadow-black/10 border border-white/[0.06]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A1A1AA]">
+                Свободно
               </span>
-            )}
-          </div>
 
-          <div
-            className={`font-mono text-3xl font-semibold tracking-tight mt-1 ${
-              metrics.safeToSpend < 0 ? 'text-[#C2410C]' : 'text-[#2E6F40]'
-            }`}
-          >
-            {formatRub(metrics.safeToSpend)}
-          </div>
+              {metrics.unpaidObligations > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('obligations')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#C2410C]/20 border border-[#FB923C]/20 text-[11px] font-medium text-[#FDBA74] hover:bg-[#C2410C]/30 transition-colors cursor-pointer"
+                >
+                  <span>К оплате</span>
+                  <AmountText
+                    amount={metrics.unpaidObligations}
+                    sign="none"
+                    className="font-semibold"
+                    currencyClassName="opacity-70"
+                  />
+                </button>
+              )}
+            </div>
 
-          <div className="grid grid-cols-3 gap-2 pt-4 mt-4 border-t border-[#E6E4DD]">
-            <div>
-              <span className="block text-[11px] text-[#71717A] mb-0.5">
+            <div
+              className={`text-[36px] leading-none font-semibold mt-2.5 ${
+                metrics.safeToSpend < 0 ? 'text-[#FCA5A5]' : 'text-[#FAF9F6]'
+              }`}
+            >
+              <AmountText
+                amount={metrics.safeToSpend}
+                sign="auto"
+                currencyClassName="opacity-45"
+              />
+            </div>
+          </section>
+
+          {/* Отдельная светлая карточка: Остаток / Доходы / Расходы */}
+          <section className="grid grid-cols-3 divide-x divide-[#F2EFE8] bg-[#FFFFFF] border border-[#EAE7DF] rounded-2xl py-3.5 shadow-xs">
+            <div className="px-2.5 sm:px-3 min-w-0">
+              <span className="block text-[12px] text-[#71717A] mb-1">
                 Остаток
               </span>
-              <span className="font-mono text-sm font-medium text-[#18181B]">
-                {formatRub(metrics.balance)}
-              </span>
+              <AmountText
+                amount={metrics.balance}
+                sign="auto"
+                className="text-[15px] sm:text-[16px] font-semibold text-[#18181B] block truncate"
+              />
             </div>
 
-            <div>
-              <span className="block text-[11px] text-[#71717A] mb-0.5">
+            <div className="px-2.5 sm:px-3 min-w-0">
+              <span className="block text-[12px] text-[#71717A] mb-1">
                 Доходы
               </span>
-              <span className="font-mono text-sm font-medium text-[#2E6F40]">
-                {formatRub(metrics.income, { showPlus: true })}
-              </span>
+              <AmountText
+                amount={metrics.income}
+                sign={metrics.income > 0 ? 'plus' : 'none'}
+                className="text-[15px] sm:text-[16px] font-semibold text-[#2E6F40] block truncate"
+              />
             </div>
 
-            <div>
-              <span className="block text-[11px] text-[#71717A] mb-0.5">
+            <div className="px-2.5 sm:px-3 min-w-0">
+              <span className="block text-[12px] text-[#71717A] mb-1">
                 Расходы
               </span>
-              <span className="font-mono text-sm font-medium text-[#C2410C]">
-                {metrics.expense > 0 ? `−${formatRub(metrics.expense)}` : '0 ₽'}
-              </span>
+              <AmountText
+                amount={metrics.expense}
+                sign={metrics.expense > 0 ? 'minus' : 'none'}
+                className="text-[15px] sm:text-[16px] font-semibold text-[#C2410C] block truncate"
+              />
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
         {/* Переключатель вкладок */}
         <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE8E1] rounded-2xl mb-4">
@@ -738,7 +756,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           >
             <span>Обязательства</span>
             {unpaidCount > 0 && (
-              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-[11px] font-mono font-semibold bg-[#C2410C]/15 text-[#C2410C]">
+              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-[11px] tabular-nums font-semibold bg-[#C2410C]/15 text-[#C2410C]">
                 {unpaidCount}
               </span>
             )}
@@ -748,9 +766,11 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         {/* Контент активной вкладки */}
         <main className="flex-1">
           {loading ? (
-            <div className="py-12 flex justify-center">
-              <Loader2 className="w-5 h-5 text-[#71717A] animate-spin" />
-            </div>
+            activeTab === 'history' ? (
+              <HistorySkeleton />
+            ) : (
+              <ObligationsSkeleton />
+            )
           ) : activeTab === 'history' ? (
             <HistoryList
               transactions={transactions}
@@ -776,6 +796,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
       <BottomDock
         isRecording={isRecording}
         recordingSeconds={recordingSeconds}
+        audioLevels={audioLevels}
         isParsingVoice={isParsingVoice}
         toast={toast}
         onToggleRecording={toggleRecording}

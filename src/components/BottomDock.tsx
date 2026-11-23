@@ -2,7 +2,10 @@
 
 import { Mic, Square, Keyboard, Loader2, X } from 'lucide-react';
 import type { Transaction } from '@/types/database';
-import { MAX_RECORDING_SECONDS } from '@/hooks/useVoiceRecorder';
+import {
+  IDLE_AUDIO_LEVELS,
+  MAX_RECORDING_SECONDS,
+} from '@/hooks/useVoiceRecorder';
 
 export interface ToastState {
   id: number;
@@ -14,6 +17,7 @@ export interface ToastState {
 interface BottomDockProps {
   isRecording: boolean;
   recordingSeconds: number;
+  audioLevels?: number[];
   isParsingVoice: boolean;
   toast: ToastState | null;
   onToggleRecording: () => void;
@@ -31,6 +35,7 @@ function formatTimer(seconds: number): string {
 export function BottomDock({
   isRecording,
   recordingSeconds,
+  audioLevels = IDLE_AUDIO_LEVELS,
   isParsingVoice,
   toast,
   onToggleRecording,
@@ -38,22 +43,43 @@ export function BottomDock({
   onOpenManualInput,
   onFixFromToast,
 }: BottomDockProps) {
+  const levels =
+    audioLevels.length > 0 ? audioLevels : IDLE_AUDIO_LEVELS;
+
   return (
     <>
-      {/* Статус записи / распознавания голоса */}
+      {/* Статус записи с живой аудиоволной / распознавание голоса */}
       {(isRecording || isParsingVoice) && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40">
-          <div className="bg-[#FFFFFF] border border-[#E6E4DD] text-[#18181B] text-xs font-medium px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
+          <div className="bg-[#FFFFFF]/95 backdrop-blur-md border border-[#EAE7DF] text-[#18181B] text-xs font-medium px-4 py-2.5 rounded-full shadow-lg shadow-black/8 flex items-center gap-2.5">
             {isRecording ? (
               <>
-                <span className="w-2 h-2 rounded-full bg-[#DC2626] animate-pulse" />
-                <span>Запись</span>
-                <span className="font-mono text-[#DC2626]">
-                  {formatTimer(recordingSeconds)}
-                </span>
-                <span className="font-mono text-[#71717A]">
-                  / {formatTimer(MAX_RECORDING_SECONDS)}
-                </span>
+                <div
+                  className="flex items-center gap-[3px] h-4"
+                  aria-hidden="true"
+                >
+                  {levels.map((level, idx) => {
+                    const heightPx = Math.round(
+                      Math.max(0.18, Math.min(1, level)) * 16
+                    );
+                    return (
+                      <span
+                        key={idx}
+                        style={{ height: `${heightPx}px` }}
+                        className="w-[3px] rounded-full bg-[#DC2626] transition-[height] duration-75 ease-out"
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-baseline gap-1 tabular-nums">
+                  <span className="font-semibold text-[#DC2626]">
+                    {formatTimer(recordingSeconds)}
+                  </span>
+                  <span className="text-[#71717A]">
+                    / {formatTimer(MAX_RECORDING_SECONDS)}
+                  </span>
+                </div>
               </>
             ) : (
               <>
@@ -98,7 +124,7 @@ export function BottomDock({
               type="button"
               onClick={onCancelRecording}
               aria-label="Отменить запись"
-              className="pointer-events-auto h-12 px-4 rounded-full bg-[#FFFFFF] border border-[#E6E4DD] text-[#71717A] hover:text-[#18181B] shadow-md transition-all flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+              className="pointer-events-auto h-12 px-4 rounded-full bg-[#FFFFFF] border border-[#EAE7DF] text-[#71717A] hover:text-[#18181B] shadow-md active:scale-95 transition-all flex items-center gap-1.5 text-xs font-medium cursor-pointer"
             >
               <X className="w-4 h-4" />
               Отмена
@@ -112,7 +138,7 @@ export function BottomDock({
             aria-label={isRecording ? 'Остановить запись' : 'Голосовой ввод'}
             className={`pointer-events-auto w-14 h-14 rounded-full text-[#FFFFFF] shadow-lg active:scale-95 transition-all flex items-center justify-center cursor-pointer disabled:opacity-60 ${
               isRecording
-                ? 'bg-[#DC2626] animate-pulse ring-4 ring-[#DC2626]/25'
+                ? 'bg-[#DC2626] ring-4 ring-[#DC2626]/20'
                 : 'bg-[#18181B] hover:bg-[#18181B]/90'
             }`}
           >
@@ -131,7 +157,7 @@ export function BottomDock({
               disabled={isParsingVoice}
               onClick={onOpenManualInput}
               aria-label="Текстовый или ручной ввод операции"
-              className="pointer-events-auto h-14 px-5 rounded-full bg-[#FFFFFF] border border-[#E6E4DD] text-[#18181B] shadow-md hover:bg-[#F7F6F2] active:scale-95 transition-all flex items-center gap-2 text-sm font-medium cursor-pointer disabled:opacity-50"
+              className="pointer-events-auto h-14 px-5 rounded-full bg-[#FFFFFF] border border-[#EAE7DF] text-[#18181B] shadow-md hover:bg-[#F7F6F2] active:scale-95 transition-all flex items-center gap-2 text-sm font-medium cursor-pointer disabled:opacity-50"
             >
               <Keyboard className="w-5 h-5 text-[#71717A]" />
               <span>Ввести</span>

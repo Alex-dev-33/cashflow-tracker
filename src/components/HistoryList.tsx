@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from 'react';
 import {
+  CalendarCheck2,
   Check,
+  Mic,
   ReceiptText,
   Search,
   SlidersHorizontal,
@@ -13,7 +15,10 @@ import {
   type Category,
   type Transaction,
 } from '@/types/database';
-import { formatDayHeader, formatRub, toDateInputValue } from '@/lib/format';
+import { formatDayHeader, toDateInputValue } from '@/lib/format';
+import { getCategoryMeta } from '@/lib/categories';
+import { AmountText } from '@/components/AmountText';
+import { BottomSheet } from '@/components/BottomSheet';
 
 type TypeFilter = 'all' | 'expense' | 'income';
 
@@ -23,6 +28,17 @@ interface HistoryListProps {
 }
 
 const EXPENSE_CATEGORIES = CATEGORIES.filter((c) => c !== 'Доходы');
+
+const timeFormatter = new Intl.DateTimeFormat('ru-RU', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+function formatTxTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return timeFormatter.format(date);
+}
 
 function pluralizeOperations(count: number): string {
   const mod100 = count % 100;
@@ -226,11 +242,14 @@ export function HistoryList({
 
   if (transactions.length === 0) {
     return (
-      <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-8 text-center">
-        <ReceiptText className="w-8 h-8 text-[#71717A]/50 mx-auto mb-2" />
-        <p className="text-sm font-medium text-[#18181B]">Операций пока нет</p>
-        <p className="text-xs text-[#71717A] mt-1">
-          Нажмите на микрофон или кнопку «Ввести» внизу, чтобы записать первую операцию.
+      <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl p-8 text-center shadow-xs">
+        <div className="w-12 h-12 rounded-2xl bg-[#F4F2EC] flex items-center justify-center mx-auto mb-3">
+          <ReceiptText className="w-6 h-6 text-[#71717A]/70" />
+        </div>
+        <p className="text-sm font-semibold text-[#18181B]">Операций пока нет</p>
+        <p className="text-xs text-[#71717A] mt-1 leading-relaxed">
+          Нажмите на микрофон или кнопку «Ввести» внизу, чтобы записать первую
+          операцию.
         </p>
       </div>
     );
@@ -238,7 +257,7 @@ export function HistoryList({
 
   return (
     <>
-      <div className="space-y-3">
+      <div className="space-y-3.5">
         {/* Панель поиска и кнопка «Фильтры» */}
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
@@ -249,7 +268,7 @@ export function HistoryList({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Поиск операций..."
               aria-label="Поиск операций"
-              className="w-full pl-9 pr-9 py-2.5 bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] transition-colors shadow-xs"
+              className="w-full pl-9 pr-9 py-2.5 bg-[#FFFFFF] border border-[#EAE7DF] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] transition-colors shadow-xs"
             />
             {searchQuery && (
               <button
@@ -269,13 +288,13 @@ export function HistoryList({
             className={`shrink-0 h-[42px] px-3.5 rounded-2xl border text-xs font-medium transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer ${
               activeFiltersCount > 0
                 ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
-                : 'bg-[#FFFFFF] border-[#E6E4DD] text-[#18181B] hover:bg-[#F7F6F2]'
+                : 'bg-[#FFFFFF] border-[#EAE7DF] text-[#18181B] hover:bg-[#F7F6F2]'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Фильтры</span>
             {activeFiltersCount > 0 && (
-              <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full text-[10px] font-mono font-semibold bg-[#FFFFFF]/20 text-[#FFFFFF]">
+              <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full text-[10px] tabular-nums font-semibold bg-[#FFFFFF]/20 text-[#FFFFFF]">
                 {activeFiltersCount}
               </span>
             )}
@@ -284,25 +303,25 @@ export function HistoryList({
 
         {/* Живой счётчик выборки */}
         {hasActiveSearchOrFilter && (
-          <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 text-xs shadow-xs">
+          <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs shadow-xs">
             <div className="min-w-0 truncate text-[#71717A]">
               <span>Найдено: </span>
-              <span className="font-mono font-semibold text-[#18181B]">
+              <span className="tabular-nums font-semibold text-[#18181B]">
                 {filteredTransactions.length}
               </span>{' '}
               <span>{pluralizeOperations(filteredTransactions.length)}</span>
               <span className="mx-1.5">·</span>
-              <span
-                className={`font-mono font-semibold ${
+              <AmountText
+                amount={filteredNetTotal}
+                sign={filteredNetTotal > 0 ? 'plus' : 'auto'}
+                className={`font-semibold ${
                   filteredNetTotal > 0
                     ? 'text-[#2E6F40]'
                     : filteredNetTotal < 0
                       ? 'text-[#C2410C]'
                       : 'text-[#18181B]'
                 }`}
-              >
-                {formatRub(filteredNetTotal, { showPlus: true })}
-              </span>
+              />
             </div>
 
             <button
@@ -317,9 +336,9 @@ export function HistoryList({
 
         {/* Список отфильтрованных операций */}
         {groupedTransactions.length === 0 ? (
-          <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-8 text-center">
+          <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl p-8 text-center shadow-xs">
             <Search className="w-7 h-7 text-[#71717A]/50 mx-auto mb-2" />
-            <p className="text-sm font-medium text-[#18181B]">
+            <p className="text-sm font-semibold text-[#18181B]">
               Ничего не найдено
             </p>
             <p className="text-xs text-[#71717A] mt-1">
@@ -337,50 +356,68 @@ export function HistoryList({
           <div className="space-y-4">
             {groupedTransactions.map(([dayKey, dayTransactions]) => (
               <div key={dayKey}>
-                <h3 className="text-xs font-medium uppercase tracking-wider text-[#71717A] px-1 mb-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#71717A] px-1.5 mb-2">
                   {formatDayHeader(dayKey)}
                 </h3>
 
-                <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] overflow-hidden shadow-xs">
+                <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl divide-y divide-[#F2EFE8] overflow-hidden shadow-xs">
                   {dayTransactions.map((tx) => {
                     const isIncome = tx.type === 'income';
+                    const meta = getCategoryMeta(tx.category);
+                    const CategoryIcon = meta.icon;
+                    const txTime = formatTxTime(tx.created_at);
+
                     return (
                       <button
                         key={tx.id}
                         type="button"
                         onClick={() => onEditTransaction(tx)}
-                        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F7F6F2]/70 transition-colors cursor-pointer"
+                        className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FAF9F5] active:bg-[#F4F2EC] transition-colors cursor-pointer"
                       >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-[#18181B] truncate">
-                            {tx.title}
-                          </div>
-                          <div className="flex items-center gap-1.5 mt-0.5">
-                            <span className="text-xs text-[#71717A] truncate">
-                              {tx.category}
-                            </span>
-                            {tx.input_method === 'obligation' && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F7F6F2] border border-[#E6E4DD] text-[#71717A]">
-                                обязательство
-                              </span>
-                            )}
-                            {tx.input_method === 'voice' && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F7F6F2] border border-[#E6E4DD] text-[#71717A]">
-                                голос
-                              </span>
-                            )}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`w-10 h-10 rounded-2xl shrink-0 flex items-center justify-center ${meta.bgClass} ${meta.textClass}`}
+                          >
+                            <CategoryIcon className="w-[18px] h-[18px]" />
+                          </span>
+
+                          <div className="min-w-0">
+                            <div className="text-[14px] font-medium text-[#18181B] truncate leading-snug">
+                              {tx.title}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-0.5 text-xs text-[#71717A]">
+                              <span className="truncate">{tx.category}</span>
+                              {txTime && (
+                                <>
+                                  <span className="text-[#C8C5BC]">·</span>
+                                  <span className="tabular-nums shrink-0 text-[#71717A]/80">
+                                    {txTime}
+                                  </span>
+                                </>
+                              )}
+                              {tx.input_method === 'voice' && (
+                                <Mic
+                                  aria-label="Голосовой ввод"
+                                  className="w-3 h-3 shrink-0 text-[#71717A]/70"
+                                />
+                              )}
+                              {tx.input_method === 'obligation' && (
+                                <CalendarCheck2
+                                  aria-label="Оплата обязательства"
+                                  className="w-3 h-3 shrink-0 text-[#2E6F40]/75"
+                                />
+                              )}
+                            </div>
                           </div>
                         </div>
 
-                        <div
-                          className={`font-mono text-sm font-semibold whitespace-nowrap ${
+                        <AmountText
+                          amount={Number(tx.amount)}
+                          sign={isIncome ? 'plus' : 'minus'}
+                          className={`text-[14px] font-semibold whitespace-nowrap shrink-0 ${
                             isIncome ? 'text-[#2E6F40]' : 'text-[#18181B]'
                           }`}
-                        >
-                          {isIncome
-                            ? formatRub(Number(tx.amount), { showPlus: true })
-                            : `−${formatRub(Number(tx.amount))}`}
-                        </div>
+                        />
                       </button>
                     );
                   })}
@@ -392,191 +429,182 @@ export function HistoryList({
       </div>
 
       {/* Шторка фильтров */}
-      {filterSheetOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[1px]"
-          onClick={() => setFilterSheetOpen(false)}
-        >
-          <div
-            className="w-full max-w-md bg-[#FFFFFF] border-t border-x border-[#E6E4DD] rounded-t-3xl p-5 pb-7 max-h-[88vh] flex flex-col shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-semibold text-[#18181B]">
-                Фильтры истории
-              </h2>
+      <BottomSheet
+        isOpen={filterSheetOpen}
+        onClose={() => setFilterSheetOpen(false)}
+        title="Фильтры истории"
+        closeLabel="Закрыть фильтры"
+      >
+        {/* Переключатель типа операции */}
+        <div className="mb-4 shrink-0">
+          <span className="block text-xs font-medium uppercase tracking-wider text-[#71717A] mb-2">
+            Тип операции
+          </span>
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E6E4DD]">
+            {(
+              [
+                { value: 'all', label: 'Все' },
+                { value: 'expense', label: 'Расходы' },
+                { value: 'income', label: 'Доходы' },
+              ] as const
+            ).map((option) => (
               <button
+                key={option.value}
                 type="button"
-                onClick={() => setFilterSheetOpen(false)}
-                aria-label="Закрыть фильтры"
-                className="p-1.5 rounded-full text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] transition-colors cursor-pointer"
+                onClick={() => handleDraftTypeChange(option.value)}
+                className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                  draftType === option.value
+                    ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+                    : 'text-[#71717A] hover:text-[#18181B]'
+                }`}
               >
-                <X className="w-5 h-5" />
+                {option.label}
               </button>
-            </div>
-
-            {/* Переключатель типа операции */}
-            <div className="mb-4">
-              <span className="block text-xs font-medium uppercase tracking-wider text-[#71717A] mb-2">
-                Тип операции
-              </span>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#F7F6F2] rounded-xl border border-[#E6E4DD]">
-                {(
-                  [
-                    { value: 'all', label: 'Все' },
-                    { value: 'expense', label: 'Расходы' },
-                    { value: 'income', label: 'Доходы' },
-                  ] as const
-                ).map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => handleDraftTypeChange(option.value)}
-                    className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
-                      draftType === option.value
-                        ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
-                        : 'text-[#71717A] hover:text-[#18181B]'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Список категорий или источников дохода */}
-            {draftType === 'income' ? (
-              <>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium uppercase tracking-wider text-[#71717A]">
-                    Источники дохода
-                  </span>
-                  {draftIncomeTitles.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setDraftIncomeTitles([])}
-                      className="text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-                    >
-                      Очистить ({draftIncomeTitles.length})
-                    </button>
-                  )}
-                </div>
-
-                {availableIncomeTitles.length === 0 ? (
-                  <div className="bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl p-5 text-center text-xs text-[#71717A] mb-4">
-                    В этом месяце доходов пока нет
-                  </div>
-                ) : (
-                  <div className="min-h-0 flex-1 overflow-y-auto bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] mb-4">
-                    {availableIncomeTitles.map((incomeTitle) => {
-                      const checked = draftIncomeTitles.includes(incomeTitle);
-                      return (
-                        <button
-                          key={incomeTitle}
-                          type="button"
-                          onClick={() => toggleDraftIncomeTitle(incomeTitle)}
-                          className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FFFFFF]/70 transition-colors cursor-pointer"
-                        >
-                          <span
-                            className={`text-sm truncate ${
-                              checked
-                                ? 'font-medium text-[#18181B]'
-                                : 'text-[#18181B]/80'
-                            }`}
-                          >
-                            {incomeTitle}
-                          </span>
-                          <span
-                            className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                              checked
-                                ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
-                                : 'bg-[#FFFFFF] border-[#C8C5BC]'
-                            }`}
-                          >
-                            {checked && (
-                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium uppercase tracking-wider text-[#71717A]">
-                    Категории
-                  </span>
-                  {draftCategories.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setDraftCategories([])}
-                      className="text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-                    >
-                      Очистить ({draftCategories.length})
-                    </button>
-                  )}
-                </div>
-
-                <div className="min-h-0 flex-1 overflow-y-auto bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] mb-4">
-                  {visibleCategories.map((category) => {
-                    const checked = draftCategories.includes(category);
-                    return (
-                      <button
-                        key={category}
-                        type="button"
-                        onClick={() => toggleDraftCategory(category)}
-                        className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FFFFFF]/70 transition-colors cursor-pointer"
-                      >
-                        <span
-                          className={`text-sm ${
-                            checked
-                              ? 'font-medium text-[#18181B]'
-                              : 'text-[#18181B]/80'
-                          }`}
-                        >
-                          {category}
-                        </span>
-                        <span
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                            checked
-                              ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
-                              : 'bg-[#FFFFFF] border-[#C8C5BC]'
-                          }`}
-                        >
-                          {checked && (
-                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-
-            {/* Кнопки действий */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={handleResetFiltersInSheet}
-                className="py-3 px-4 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-sm font-medium text-[#18181B] hover:border-[#18181B] transition-colors cursor-pointer"
-              >
-                Сбросить
-              </button>
-              <button
-                type="button"
-                onClick={handleApplyFilters}
-                className="py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 transition-colors cursor-pointer"
-              >
-                Применить
-              </button>
-            </div>
+            ))}
           </div>
         </div>
-      )}
+
+        {/* Список категорий или источников дохода */}
+        {draftType === 'income' ? (
+          <>
+            <div className="flex items-center justify-between mb-2 shrink-0">
+              <span className="text-xs font-medium uppercase tracking-wider text-[#71717A]">
+                Источники дохода
+              </span>
+              {draftIncomeTitles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDraftIncomeTitles([])}
+                  className="text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                >
+                  Очистить ({draftIncomeTitles.length})
+                </button>
+              )}
+            </div>
+
+            {availableIncomeTitles.length === 0 ? (
+              <div className="bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl p-5 text-center text-xs text-[#71717A] mb-4">
+                В этом месяце доходов пока нет
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] mb-4">
+                {availableIncomeTitles.map((incomeTitle) => {
+                  const checked = draftIncomeTitles.includes(incomeTitle);
+                  return (
+                    <button
+                      key={incomeTitle}
+                      type="button"
+                      onClick={() => toggleDraftIncomeTitle(incomeTitle)}
+                      className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FFFFFF]/70 transition-colors cursor-pointer"
+                    >
+                      <span
+                        className={`text-sm truncate ${
+                          checked
+                            ? 'font-medium text-[#18181B]'
+                            : 'text-[#18181B]/80'
+                        }`}
+                      >
+                        {incomeTitle}
+                      </span>
+                      <span
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          checked
+                            ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
+                            : 'bg-[#FFFFFF] border-[#C8C5BC]'
+                        }`}
+                      >
+                        {checked && (
+                          <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="flex items-center justify-between mb-2 shrink-0">
+              <span className="text-xs font-medium uppercase tracking-wider text-[#71717A]">
+                Категории
+              </span>
+              {draftCategories.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDraftCategories([])}
+                  className="text-xs font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                >
+                  Очистить ({draftCategories.length})
+                </button>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl divide-y divide-[#E6E4DD] mb-4">
+              {visibleCategories.map((category) => {
+                const checked = draftCategories.includes(category);
+                const meta = getCategoryMeta(category);
+                const CategoryIcon = meta.icon;
+
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() => toggleDraftCategory(category)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#FFFFFF]/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-7 h-7 rounded-xl shrink-0 flex items-center justify-center ${meta.bgClass} ${meta.textClass}`}
+                      >
+                        <CategoryIcon className="w-3.5 h-3.5" />
+                      </span>
+                      <span
+                        className={`text-sm truncate ${
+                          checked
+                            ? 'font-medium text-[#18181B]'
+                            : 'text-[#18181B]/80'
+                        }`}
+                      >
+                        {category}
+                      </span>
+                    </div>
+                    <span
+                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                        checked
+                          ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
+                          : 'bg-[#FFFFFF] border-[#C8C5BC]'
+                      }`}
+                    >
+                      {checked && (
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {/* Кнопки действий */}
+        <div className="grid grid-cols-2 gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleResetFiltersInSheet}
+            className="py-3 px-4 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-sm font-medium text-[#18181B] hover:border-[#18181B] transition-colors cursor-pointer"
+          >
+            Сбросить
+          </button>
+          <button
+            type="button"
+            onClick={handleApplyFilters}
+            className="py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 transition-colors cursor-pointer"
+          >
+            Применить
+          </button>
+        </div>
+      </BottomSheet>
     </>
   );
 }

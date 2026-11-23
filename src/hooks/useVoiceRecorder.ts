@@ -4,6 +4,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const MAX_RECORDING_SECONDS = 60;
 const TARGET_AUDIO_BITRATE = 32000; // 32 кбит/с: чисто для речи и в 4 раза легче для отправки
+const WAVEFORM_UPDATE_INTERVAL_MS = 50; // ~20 fps + CSS-сглаживание
+
+// 7 полосок: основные речевые частоты в центре, высокие гармоники по краям
+const BAR_BIN_GROUPS: ReadonlyArray<readonly number[]> = [
+  [14, 15, 16],
+  [9, 10, 11],
+  [4, 5, 6],
+  [1, 2, 3],
+  [5, 6, 7],
+  [10, 11, 12],
+  [15, 16, 17],
+];
+
+export const IDLE_AUDIO_LEVELS: number[] = BAR_BIN_GROUPS.map(() => 0.18);
+
+type AudioContextWindow = Window & {
+  webkitAudioContext?: typeof AudioContext;
+};
 
 interface UseVoiceRecorderOptions {
   disabled: boolean;
@@ -57,11 +75,19 @@ export function useVoiceRecorder({
 }: UseVoiceRecorderOptions) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [audioLevels, setAudioLevels] = useState<number[]>(IDLE_AUDIO_LEVELS);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const cancelRecordingRef = useRef(false);
+
+  // Ресурсы Web Audio API для живой волны
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const lastFrameTimeRef = useRef<number>(0);
 
   // Храним актуальные колбэки в ref, чтобы onstop всегда вызывал свежую версию
   const onAudioReadyRef = useRef(onAudioReady);
@@ -74,15 +100,113 @@ export function useVoiceRecorder({
     onCancelRef.current = onCancel;
   }, [onAudioReady, onError, onCancel]);
 
+  const cleanupAudioVisualizer = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (audioSourceRef.current) {
+      try {
+        audioSourceRef.current.disconnect();
+      } catch {
+        // Игнорируем, если узел уже отключён
+      }
+      audioSourceRef.current = null;
+    }
+    analyserRef.current = null;
+    if (audioContextRef.current) {
+      const ctx = audioContextRef.current;
+      audioContextRef.current = null;
+      if (ctx.state !== 'closed') {
+        void ctx.close().catch(() => {});
+      }
+    }
+  }, []);
+
+  const startAudioVisualizer = useCallback(
+    (stream: MediaStream) => {
+      cleanupAudioVisualizer();
+      if (typeof window === 'undefined') return;
+
+      const AudioContextCtor =
+        window.AudioContext ??
+        (window as AudioContextWindow).webkitAudioContext;
+
+      if (!AudioContextCtor) return;
+
+      try {
+        const audioCtx = new AudioContextCtor();
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
+
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+
+        const source = audioCtx.createMediaStreamSource(stream);
+        source.connect(analyser);
+
+        audioContextRef.current = audioCtx;
+        audioSourceRef.current = source;
+        analyserRef.current = analyser;
+        lastFrameTimeRef.current = 0;
+
+        const frequencyData = new Uint8Array(analyser.frequencyBinCount);
+
+        const tick = (now: number) => {
+          const currentAnalyser = analyserRef.current;
+          if (!currentAnalyser) return;
+
+          if (now - lastFrameTimeRef.current >= WAVEFORM_UPDATE_INTERVAL_MS) {
+            lastFrameTimeRef.current = now;
+            currentAnalyser.getByteFrequencyData(frequencyData);
+
+            const nextLevels = BAR_BIN_GROUPS.map((bins) => {
+              let sum = 0;
+              for (const bin of bins) {
+                sum += frequencyData[bin] ?? 0;
+              }
+              const avg = sum / (bins.length * 255);
+              // Усиливаем тихую речь мягкой степенной кривой
+              const boosted = Math.pow(Math.min(1, avg * 1.45), 0.75);
+              return Math.max(0.18, Math.min(1, boosted));
+            });
+
+            setAudioLevels(nextLevels);
+          }
+
+          rafIdRef.current = requestAnimationFrame(tick);
+        };
+
+        rafIdRef.current = requestAnimationFrame(tick);
+      } catch {
+        // Если AudioContext недоступен, запись голоса продолжает работать штатно
+        cleanupAudioVisualizer();
+      }
+    },
+    [cleanupAudioVisualizer]
+  );
+
+  const stopMediaTracks = useCallback(() => {
+    cleanupAudioVisualizer();
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+  }, [cleanupAudioVisualizer]);
+
   const stopAndSubmitRecording = useCallback(() => {
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== 'inactive') {
       cancelRecordingRef.current = false;
       recorder.stop();
     }
+    cleanupAudioVisualizer();
+    setAudioLevels(IDLE_AUDIO_LEVELS);
     setIsRecording(false);
     setRecordingSeconds(0);
-  }, []);
+  }, [cleanupAudioVisualizer]);
 
   // Секундомер во время записи + автостоп при достижении maxSeconds
   useEffect(() => {
@@ -102,14 +226,7 @@ export function useVoiceRecorder({
     return () => clearInterval(interval);
   }, [isRecording, maxSeconds, stopAndSubmitRecording]);
 
-  const stopMediaTracks = useCallback(() => {
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
-    }
-  }, []);
-
-  // Освобождаем микрофон при размонтировании компонента
+  // Освобождаем микрофон и AudioContext при размонтировании компонента
   useEffect(() => {
     return () => {
       stopMediaTracks();
@@ -173,6 +290,7 @@ export function useVoiceRecorder({
 
       mediaRecorderRef.current = recorder;
       recorder.start();
+      startAudioVisualizer(stream);
       setRecordingSeconds(0);
       setIsRecording(true);
     } catch (err) {
@@ -180,7 +298,13 @@ export function useVoiceRecorder({
       stopMediaTracks();
       onErrorRef.current('Разрешите доступ к микрофону в браузере');
     }
-  }, [disabled, isRecording, stopAndSubmitRecording, stopMediaTracks]);
+  }, [
+    disabled,
+    isRecording,
+    startAudioVisualizer,
+    stopAndSubmitRecording,
+    stopMediaTracks,
+  ]);
 
   const cancelRecording = useCallback(() => {
     if (!isRecording || !mediaRecorderRef.current) return;
@@ -188,14 +312,17 @@ export function useVoiceRecorder({
     if (mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
+    cleanupAudioVisualizer();
+    setAudioLevels(IDLE_AUDIO_LEVELS);
     setIsRecording(false);
     setRecordingSeconds(0);
     onCancelRef.current?.();
-  }, [isRecording]);
+  }, [cleanupAudioVisualizer, isRecording]);
 
   return {
     isRecording,
     recordingSeconds,
+    audioLevels,
     maxSeconds,
     toggleRecording,
     cancelRecording,
