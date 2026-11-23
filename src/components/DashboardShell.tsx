@@ -460,6 +460,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const {
     isRecording,
     recordingSeconds,
+    audioLevels,
     toggleRecording,
     cancelRecording,
   } = useVoiceRecorder({
@@ -795,6 +796,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
       <BottomDock
         isRecording={isRecording}
         recordingSeconds={recordingSeconds}
+        audioLevels={audioLevels}
         isParsingVoice={isParsingVoice}
         toast={toast}
         onToggleRecording={toggleRecording}
