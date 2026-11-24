@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import { CATEGORIES, type Category, type TransactionType } from '@/types/database';
-import { normalizeTags } from '@/lib/tags';
+import { normalizeTag, normalizeTags } from '@/lib/tags';
 
 export const maxDuration = 60;
 
@@ -65,7 +65,7 @@ const RESPONSE_SCHEMA: Schema = {
           tags: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
-            description: 'Опциональные теги в нижнем регистре без символа #, только если пользователь явно указал их (#тег или «с тегом ...»); иначе []',
+            description: 'Опциональные теги в нижнем регистре без символа #, только если пользователь явно указал их (#тег или «с тегом ...»); общий тег в конце/начале фразы применяется ко всем операциям',
           },
         },
         required: ['type', 'amount', 'category', 'title', 'date_offset_days', 'tags'],
@@ -88,7 +88,7 @@ const RESPONSE_SCHEMA: Schema = {
 function buildSystemPrompt(currentDate: string): string {
   return `Извлеки все доходы и расходы из текста или аудио (дата: ${currentDate}) в JSON по схеме.
 Правила:
-- Несколько операций в одной фразе разбивай на отдельные элементы массива transactions. Для каждой операции определяй категорию, дату и теги НЕЗАВИСИМО от соседних операций.
+- Несколько операций в одной фразе разбивай на отдельные элементы массива transactions. Для каждой операции определяй категорию и дату НЕЗАВИСИМО от соседних операций.
 - Сленг: сотка=100, пятихатка=500, косарь=1000, полторашка=1500, 2.5к=2500.
 - Категории строго из списка:
   - Продукты (супермаркет, еда домой, Пятёрочка, Магнит, Лента, рынок)
@@ -103,9 +103,92 @@ function buildSystemPrompt(currentDate: string): string {
   - Доходы (зарплата, аванс, стипендия, кэшбэк, перевод в плюс)
 - Для type="income" всегда ставь category="Доходы".
 - date_offset_days: 0 (сегодня/не указано), -1 (вчера), -2 (позавчера).
-- tags: извлекай теги ТОЛЬКО если пользователь явно указал хэштег (#поездка, #ремонт) или произнёс «тег ...», «с тегом ...», «хэштег ...». Возвращай слова в нижнем регистре без символа #. Не придумывай теги от себя: если теги не упомянуты — возвращай [].
+- tags:
+  - Извлекай теги ТОЛЬКО если пользователь явно указал хэштег (#поездка, #ремонт) или произнёс «тег ...», «с тегом ...», «хэштег ...». Не придумывай теги от себя: если теги не упомянуты — возвращай [].
+  - ВАЖНО: если пользователь указал общий тег в конце или в начале фразы с несколькими операциями (например: «Кофе 150 и такси 1500 #поездкаекб» или «#отпуск билеты 5000 и отель 12000»), применяй этот тег ко ВСЕМ операциям этой фразы. Привязывай теги к отдельным операциям только если для разных операций явно указаны разные теги.
+  - Возвращай слова в нижнем регистре без символа #.
 - title: чистое короткое название без суммы и без упоминания тега (например: «Кофе», «Стрижка», «Продукты»).
 - Если нет суммы или финансовой операции — верни transactions: [] и пояснение в error.`;
+}
+
+/**
+ * Страховка для общих тегов во фразах с несколькими операциями:
+ * 1) Если строка начинается или заканчивается явными #тегами — применяем их ко всем операциям.
+ * 2) Если в голосовой/текстовой фразе тег есть только у последней (или первой) операции,
+ *    а у всех остальных тегов нет, и фраза завершается этим тегом/словом «тег» — распространяем на все операции.
+ */
+function applySharedPhraseTags(
+  transactions: ParsedTransactionDTO[],
+  sourceText: string | null
+): ParsedTransactionDTO[] {
+  if (transactions.length <= 1) return transactions;
+
+  const sharedTags: string[] = [];
+
+  if (sourceText) {
+    const trimmed = sourceText.trim();
+
+    // Хвостовые #теги в конце фразы (например: "Кофе 150 и такси 1500 #поездкаЕКБ")
+    const trailingMatch = trimmed.match(
+      /(?:^|\s)((?:#[a-zа-яё0-9_-]+(?:\s+|,\s*)?)+)[.!?;]*$/i
+    );
+    if (trailingMatch?.[1]) {
+      const extracted = trailingMatch[1].match(/#[a-zа-яё0-9_-]+/gi) ?? [];
+      for (const rawTag of extracted) {
+        const clean = normalizeTag(rawTag);
+        if (clean) sharedTags.push(clean);
+      }
+    }
+
+    // Ведущие #теги в начале фразы (например: "#поездкаЕКБ кофе 150 и такси 1500")
+    const leadingMatch = trimmed.match(
+      /^((?:#[a-zа-яё0-9_-]+(?:\s+|,\s*)?)+)/i
+    );
+    if (leadingMatch?.[1]) {
+      const extracted = leadingMatch[1].match(/#[a-zа-яё0-9_-]+/gi) ?? [];
+      for (const rawTag of extracted) {
+        const clean = normalizeTag(rawTag);
+        if (clean) sharedTags.push(clean);
+      }
+    }
+  }
+
+  // Если явных #тегов в краях нет (например, голосовой ввод «... с тегом поездка екб»),
+  // но ИИ положил теги только в последнюю операцию, а остальные пустые — распространяем на всю фразу
+  if (sharedTags.length === 0) {
+    const lastIdx = transactions.length - 1;
+    const onlyLastHasTags =
+      transactions[lastIdx].tags.length > 0 &&
+      transactions.slice(0, lastIdx).every((tx) => tx.tags.length === 0);
+
+    if (onlyLastHasTags) {
+      sharedTags.push(...transactions[lastIdx].tags);
+    } else {
+      const onlyFirstHasTags =
+        transactions[0].tags.length > 0 &&
+        transactions.slice(1).every((tx) => tx.tags.length === 0);
+
+      if (onlyFirstHasTags && sourceText) {
+        const lower = sourceText.trim().toLowerCase();
+        if (
+          lower.startsWith('#') ||
+          lower.startsWith('тег ') ||
+          lower.startsWith('хэштег ') ||
+          lower.startsWith('хештег ')
+        ) {
+          sharedTags.push(...transactions[0].tags);
+        }
+      }
+    }
+  }
+
+  const normalizedShared = normalizeTags(sharedTags);
+  if (normalizedShared.length === 0) return transactions;
+
+  return transactions.map((tx) => ({
+    ...tx,
+    tags: normalizeTags([...tx.tags, ...normalizedShared]),
+  }));
 }
 
 async function verifySupabaseAuth(req: NextRequest): Promise<boolean> {
@@ -177,9 +260,33 @@ function getApiErrorStatus(err: unknown): number | null {
     if (typeof status === 'number') return status;
   }
   if (err instanceof Error) {
-    if (err.message.includes('"code":503') || err.message.includes('UNAVAILABLE')) return 503;
-    if (err.message.includes('"code":429') || err.message.includes('RESOURCE_EXHAUSTED')) return 429;
-    if (err.message.includes('"code":404') || err.message.includes('NOT_FOUND')) return 404;
+    if (
+      err.message.includes('"code":503') ||
+      err.message.includes('UNAVAILABLE') ||
+      err.message.includes('OVERLOADED')
+    ) {
+      return 503;
+    }
+    if (
+      err.message.includes('"code":500') ||
+      err.message.includes('INTERNAL')
+    ) {
+      return 500;
+    }
+    if (err.message.includes('"code":502')) return 502;
+    if (err.message.includes('"code":504')) return 504;
+    if (
+      err.message.includes('"code":429') ||
+      err.message.includes('RESOURCE_EXHAUSTED')
+    ) {
+      return 429;
+    }
+    if (
+      err.message.includes('"code":404') ||
+      err.message.includes('NOT_FOUND')
+    ) {
+      return 404;
+    }
   }
   return null;
 }
@@ -310,7 +417,10 @@ export async function POST(req: NextRequest) {
         lastError = err;
         const status = getApiErrorStatus(err);
         const canFallback =
+          status === 500 ||
+          status === 502 ||
           status === 503 ||
+          status === 504 ||
           status === 429 ||
           status === 404 ||
           isNetworkOrTimeoutError(err);
@@ -344,7 +454,12 @@ export async function POST(req: NextRequest) {
     const parsed = JSON.parse(responseText) as Partial<ParseResponseDTO>;
     const validCategories = new Set<string>(CATEGORIES);
 
-    const cleanTransactions: ParsedTransactionDTO[] = Array.isArray(parsed.transactions)
+    const parsedTranscript =
+      typeof parsed.transcript === 'string' && parsed.transcript.trim()
+        ? parsed.transcript.trim()
+        : rawText || null;
+
+    const rawTransactions: ParsedTransactionDTO[] = Array.isArray(parsed.transactions)
       ? parsed.transactions
           .filter(
             (item) =>
@@ -381,12 +496,14 @@ export async function POST(req: NextRequest) {
           })
       : [];
 
+    const cleanTransactions = applySharedPhraseTags(
+      rawTransactions,
+      rawText || parsedTranscript
+    );
+
     return NextResponse.json<ParseResponseDTO>({
       transactions: cleanTransactions,
-      transcript:
-        typeof parsed.transcript === 'string' && parsed.transcript.trim()
-          ? parsed.transcript.trim()
-          : rawText || null,
+      transcript: parsedTranscript,
       error:
         typeof parsed.error === 'string' && parsed.error.trim()
           ? parsed.error.trim()

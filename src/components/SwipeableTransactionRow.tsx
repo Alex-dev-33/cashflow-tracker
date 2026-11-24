@@ -46,6 +46,7 @@ export function SwipeableTransactionRow({
 
   const isDragging = dragOffset !== null;
   const effectiveOffset = isDragging ? dragOffset : isOpen ? -ACTIONS_WIDTH : 0;
+  const actionsVisible = isOpen || effectiveOffset < -1;
   const actionsInteractive = isOpen || effectiveOffset < -20;
 
   const isIncome = tx.type === 'income';
@@ -157,14 +158,14 @@ export function SwipeableTransactionRow({
   };
 
   return (
-    <div className="relative overflow-hidden bg-[#F4F2EC]">
-      {/* Панель быстрых действий справа (открывается свайпом влево) */}
+    <div className="relative overflow-hidden bg-[#FFFFFF]">
+      {/* Панель быстрых действий справа (скрыта в покое, чтобы не просвечивать по краю) */}
       <div
         aria-hidden={!actionsInteractive}
         style={{ width: `${ACTIONS_WIDTH}px` }}
         className={`absolute inset-y-0 right-0 flex items-stretch ${
-          actionsInteractive ? 'pointer-events-auto' : 'pointer-events-none'
-        }`}
+          actionsVisible ? 'opacity-100 visible' : 'opacity-0 invisible'
+        } ${actionsInteractive ? 'pointer-events-auto' : 'pointer-events-none'}`}
       >
         <button
           type="button"
