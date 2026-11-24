@@ -3,10 +3,26 @@ import type { Obligation, Transaction } from '@/types/database';
 export interface MonthMetrics {
   income: number;
   expense: number;
+  carryover: number;
   balance: number;
   unpaidObligations: number;
   safeToSpend: number;
 }
+
+export type DailyLimitMetrics =
+  | {
+      mode: 'today';
+      dailyBudget: number;
+      leftToday: number;
+      overspentToday: number;
+      todayDiscretionaryExpenses: number;
+      remainingDaysInclusive: number;
+      isExhausted: boolean;
+    }
+  | {
+      mode: 'past_average';
+      averageDailyExpense: number;
+    };
 
 const MONTHS_RU = [
   'Январь',
@@ -37,6 +53,10 @@ const MONTHS_GENITIVE_RU = [
   'ноября',
   'декабря',
 ];
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 /** Возвращает текущий месяц в формате YYYY-MM */
 export function getCurrentMonthYear(): string {
@@ -202,10 +222,11 @@ export function formatRub(
   return `${formatted} ₽`;
 }
 
-/** Детерминированный расчет всех финансовых метрик месяца по SPEC.md */
+/** Детерминированный расчет всех финансовых метрик месяца с учетом переходящего остатка */
 export function calculateMonthMetrics(
   transactions: Transaction[],
-  obligations: Obligation[]
+  obligations: Obligation[],
+  carryover = 0
 ): MonthMetrics {
   let income = 0;
   let expense = 0;
@@ -226,15 +247,102 @@ export function calculateMonthMetrics(
     }
   }
 
-  const balance = income - expense;
-  const safeToSpend = balance - unpaidObligations;
+  const cleanCarryover = round2(Number.isFinite(carryover) ? carryover : 0);
+  const cleanIncome = round2(income);
+  const cleanExpense = round2(expense);
+  const balance = round2(cleanCarryover + cleanIncome - cleanExpense);
+  const cleanUnpaid = round2(unpaidObligations);
+  const safeToSpend = round2(balance - cleanUnpaid);
 
   return {
-    income: Math.round(income * 100) / 100,
-    expense: Math.round(expense * 100) / 100,
-    balance: Math.round(balance * 100) / 100,
-    unpaidObligations: Math.round(unpaidObligations * 100) / 100,
-    safeToSpend: Math.round(safeToSpend * 100) / 100,
+    income: cleanIncome,
+    expense: cleanExpense,
+    carryover: cleanCarryover,
+    balance,
+    unpaidObligations: cleanUnpaid,
+    safeToSpend,
+  };
+}
+
+/**
+ * Умный дневной лимит для текущего месяца (фиксированный бюджет на утро дня):
+ * dailyBudget = (safeToSpend + todayDiscretionaryExpenses) / remainingDaysInclusive
+ * leftToday = dailyBudget - todayDiscretionaryExpenses
+ * Оплаченные сегодня обязательства не уменьшают дневной лимит.
+ * Для прошлых месяцев возвращает средний расход в день; для будущих — null.
+ */
+export function calculateDailyLimit(
+  monthYear: string,
+  transactions: Transaction[],
+  safeToSpend: number
+): DailyLimitMetrics | null {
+  const now = new Date();
+  const currentMonth = getCurrentMonthYear();
+
+  if (monthYear > currentMonth) {
+    return null;
+  }
+
+  const [yearStr, monthStr] = monthYear.split('-');
+  const daysInMonth = new Date(Number(yearStr), Number(monthStr), 0).getDate();
+
+  if (monthYear < currentMonth) {
+    let totalExpense = 0;
+    for (const tx of transactions) {
+      if (tx.type === 'expense') {
+        totalExpense += Number(tx.amount) || 0;
+      }
+    }
+    if (totalExpense <= 0) {
+      return null;
+    }
+    return {
+      mode: 'past_average',
+      averageDailyExpense: Math.round(totalExpense / daysInMonth),
+    };
+  }
+
+  const todayKey = toDateInputValue(now);
+  const remainingDaysInclusive = Math.max(1, daysInMonth - now.getDate() + 1);
+
+  let todayDiscretionaryExpenses = 0;
+  for (const tx of transactions) {
+    if (tx.type !== 'expense') continue;
+    const isObligation =
+      tx.input_method === 'obligation' || Boolean(tx.obligation_id);
+    if (isObligation) continue;
+    if (toDateInputValue(tx.created_at) === todayKey) {
+      todayDiscretionaryExpenses += Number(tx.amount) || 0;
+    }
+  }
+
+  const cleanTodaySpent = round2(todayDiscretionaryExpenses);
+  const morningSafeToSpend = round2(safeToSpend + cleanTodaySpent);
+
+  if (morningSafeToSpend <= 0) {
+    return {
+      mode: 'today',
+      dailyBudget: 0,
+      leftToday: 0,
+      overspentToday: cleanTodaySpent,
+      todayDiscretionaryExpenses: cleanTodaySpent,
+      remainingDaysInclusive,
+      isExhausted: true,
+    };
+  }
+
+  const dailyBudget = Math.round(morningSafeToSpend / remainingDaysInclusive);
+  const leftToday = round2(dailyBudget - cleanTodaySpent);
+  const overspentToday = leftToday < 0 ? round2(Math.abs(leftToday)) : 0;
+
+  return {
+    mode: 'today',
+    dailyBudget,
+    leftToday: Math.max(0, leftToday),
+    overspentToday,
+    todayDiscretionaryExpenses: cleanTodaySpent,
+    remainingDaysInclusive,
+    isExhausted: false,
   };
 }
 

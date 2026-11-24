@@ -832,13 +832,13 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     if (overdueCount > 0) {
       return {
         label: `Просрочено · ${overdueCount}`,
-        className: 'text-[#DC2626] font-semibold',
+        className: 'text-[#DC2626] font-medium',
       };
     }
     if (unpaidCount > 0) {
       return {
         label: `К оплате · ${unpaidCount}`,
-        className: 'text-[#C2410C] font-semibold',
+        className: 'text-[#C2410C] font-medium',
       };
     }
     if (obligations.length > 0) {
@@ -854,7 +854,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     <div className="min-h-screen bg-[#F7F6F2] text-[#18181B]">
       <div className="max-w-md mx-auto min-h-screen flex flex-col px-4 pt-3 pb-28">
         {/* Единая шапка с сегментированным переключателем */}
-        <div className="mb-3.5">
+        <div className="mb-3">
           <AppHeader
             analyticsHref={`/analytics?month=${selectedMonth}`}
             rightSlot={
@@ -873,7 +873,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         </div>
 
         {/* Переключатель месяцев с открытием шторки по тапу на заголовок */}
-        <div className="flex items-center justify-between px-1 mb-3">
+        <div className="flex items-center justify-between px-1 mb-2.5">
           <button
             type="button"
             onClick={() => setSelectedMonth((m) => shiftMonthYear(m, -1))}
@@ -944,7 +944,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
         {/* Главная графитовая карточка капитала + 3 раздельные плашки сводки */}
         <div className="space-y-2.5 mb-4">
-          <section className="relative overflow-hidden bg-gradient-to-br from-[#232327] via-[#18181B] to-[#131316] text-[#FAF9F6] rounded-3xl px-5 pt-4 pb-4 shadow-sm shadow-black/10 border border-white/[0.06]">
+          <section className="relative overflow-hidden bg-gradient-to-br from-[#232327] via-[#18181B] to-[#131316] text-[#FAF9F6] rounded-3xl px-5 py-3.5 shadow-sm shadow-black/10 border border-white/[0.06]">
             {/* Мягкое адаптивное свечение в правом верхнем углу */}
             <div
               aria-hidden="true"
@@ -953,7 +953,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             />
 
             <div className="relative">
-              {/* Верхняя строка: ясный заголовок + адаптивная капсула статуса дня */}
+              {/* Верхняя строка: заголовок + адаптивная капсула статуса дня */}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium uppercase tracking-[0.07em] text-[#A1A1AA]">
                   Свободно до конца месяца
@@ -974,7 +974,6 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                           amount={dailyLimit.overspentToday}
                           sign="none"
                           className="font-semibold"
-                          currencyClassName="opacity-70"
                         />
                       </span>
                     ) : dailyLimit.isExhausted ? (
@@ -988,7 +987,6 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                           amount={dailyLimit.leftToday}
                           sign="none"
                           className="font-semibold"
-                          currencyClassName="opacity-70"
                         />
                       </span>
                     )}
@@ -1007,68 +1005,38 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                     : 'Нажмите, чтобы скрыть суммы'
                 }
                 aria-label={isPrivate ? 'Показать суммы' : 'Скрыть суммы'}
-                className={`block text-left text-[36px] leading-none font-semibold mt-2 rounded-xl -mx-1 px-1 py-0.5 active:opacity-80 transition-opacity cursor-pointer ${
+                className={`block text-left text-[36px] leading-none font-bold tracking-[-0.025em] mt-1.5 rounded-xl -mx-1 px-1 active:opacity-80 transition-opacity cursor-pointer ${
                   metrics.safeToSpend < 0 ? 'text-[#FCA5A5]' : 'text-[#FAF9F6]'
                 }`}
               >
                 <AmountText
                   amount={metrics.safeToSpend}
                   sign="auto"
-                  currencyClassName="opacity-45"
+                  currencyClassName="opacity-45 font-medium"
                 />
               </button>
 
-              {/* Смысловая расшифровка: ритм месяца и формула разницы с Балансом */}
-              <div className="mt-1.5 space-y-1">
-                {dailyLimit?.mode === 'today' && (
-                  <p className="text-xs text-[#A1A1AA]">
-                    {pluralizeRemainingVerbRu(dailyLimit.remainingDaysInclusive)}{' '}
-                    <span className="tabular-nums font-medium text-[#D4D4D8]">
-                      {dailyLimit.remainingDaysInclusive}{' '}
-                      {pluralizeDaysRu(dailyLimit.remainingDaysInclusive)}
-                    </span>
-                    <span className="mx-1.5 opacity-45">·</span>
-                    <AmountText
-                      amount={dailyLimit.dailyBudget}
-                      sign="none"
-                      className="font-medium text-[#D4D4D8]"
-                      currencyClassName="opacity-55"
-                    />{' '}
-                    в день
-                  </p>
-                )}
+              {/* Ритм месяца */}
+              {dailyLimit?.mode === 'today' && (
+                <p className="mt-1.5 text-xs text-[#A1A1AA]">
+                  {pluralizeRemainingVerbRu(dailyLimit.remainingDaysInclusive)}{' '}
+                  <span className="tabular-nums font-medium text-[#D4D4D8]">
+                    {dailyLimit.remainingDaysInclusive}{' '}
+                    {pluralizeDaysRu(dailyLimit.remainingDaysInclusive)}
+                  </span>
+                  <span className="mx-1.5 opacity-45">·</span>
+                  <AmountText
+                    amount={dailyLimit.dailyBudget}
+                    sign="none"
+                    className="font-medium text-[#D4D4D8]"
+                  />{' '}
+                  в день
+                </p>
+              )}
 
-                {!loading && metrics.unpaidObligations > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('obligations')}
-                    className="inline-flex items-center gap-1 text-[11px] text-[#A1A1AA] hover:text-[#FAF9F6] transition-colors cursor-pointer"
-                  >
-                    <span>
-                      Баланс{' '}
-                      <AmountText
-                        amount={metrics.balance}
-                        sign="auto"
-                        className="text-[#D4D4D8] font-medium"
-                        currencyClassName="opacity-55"
-                      />{' '}
-                      −{' '}
-                      <AmountText
-                        amount={metrics.unpaidObligations}
-                        sign="none"
-                        className="text-[#FDBA74] font-medium"
-                        currencyClassName="opacity-70"
-                      />{' '}
-                      обязательства
-                    </span>
-                    <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
-                  </button>
-                )}
-              </div>
-
-              {/* Компактный нижний блок без лишней вложенной рамки */}
+              {/* Компактный нижний блок: траты сегодня и тонкий индикатор */}
               {dailyLimit && (
-                <div className="mt-3.5 pt-3 border-t border-white/[0.08]">
+                <div className="mt-3 pt-2.5 border-t border-white/[0.08]">
                   {dailyLimit.mode === 'today' ? (
                     <>
                       <div className="flex items-baseline justify-between gap-2 text-xs">
@@ -1078,19 +1046,17 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                             amount={dailyLimit.todayDiscretionaryExpenses}
                             sign="none"
                             className={`font-semibold ${heroVisual.spentClass}`}
-                            currencyClassName="opacity-55"
                           />
                           <span className="text-[#71717A]">/</span>
                           <AmountText
                             amount={dailyLimit.dailyBudget}
                             sign="none"
                             className="font-medium text-[#A1A1AA]"
-                            currencyClassName="opacity-50"
                           />
                         </div>
                       </div>
 
-                      <div className="mt-2 h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+                      <div className="mt-1.5 h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${heroVisual.barClass}`}
                           style={{ width: `${dailyProgressPct}%` }}
@@ -1105,7 +1071,6 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                           amount={dailyLimit.averageDailyExpense}
                           sign="none"
                           className="font-semibold text-[#FAF9F6]"
-                          currencyClassName="opacity-55"
                         />{' '}
                         / день
                       </span>
@@ -1119,7 +1084,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           {/* Три карточки показателей с разным визуальным весом (уровень радиуса 16px, без теней) */}
           <section className="grid grid-cols-3 gap-2">
             {/* Баланс — нейтральная опорная карточка */}
-            <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl px-2.5 sm:px-3 py-3 min-w-0 flex flex-col justify-between gap-2">
+            <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl px-2.5 sm:px-3 py-2.5 min-w-0 flex flex-col justify-between gap-1.5">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="w-5 h-5 rounded-md bg-[#F4F2EC] text-[#57534E] flex items-center justify-center shrink-0">
                   <Wallet className="w-3 h-3" />
@@ -1131,14 +1096,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
               <AmountText
                 amount={metrics.balance}
                 sign="auto"
-                className={`text-[14px] sm:text-[15px] font-semibold block truncate ${
+                className={`text-[15px] font-semibold leading-tight block truncate ${
                   metrics.balance < 0 ? 'text-[#DC2626]' : 'text-[#18181B]'
                 }`}
               />
             </div>
 
             {/* Доходы — деликатный зелёный акцент */}
-            <div className="relative overflow-hidden bg-[#FFFFFF] border border-[#DCEADF] rounded-2xl px-2.5 sm:px-3 py-3 min-w-0 flex flex-col justify-between gap-2">
+            <div className="relative overflow-hidden bg-[#FFFFFF] border border-[#DCEADF] rounded-2xl px-2.5 sm:px-3 py-2.5 min-w-0 flex flex-col justify-between gap-1.5">
               <span
                 aria-hidden="true"
                 className="absolute inset-x-0 top-0 h-[2px] bg-[#2E6F40]/45"
@@ -1147,19 +1112,19 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                 <span className="w-5 h-5 rounded-md bg-[#E7F0E9] text-[#2E6F40] flex items-center justify-center shrink-0">
                   <ArrowDownLeft className="w-3 h-3" />
                 </span>
-                <span className="text-[11px] font-medium text-[#526557] truncate">
+                <span className="text-[11px] font-medium text-[#71717A] truncate">
                   Доходы
                 </span>
               </div>
               <AmountText
                 amount={metrics.income}
                 sign={metrics.income > 0 ? 'plus' : 'none'}
-                className="text-[14px] sm:text-[15px] font-semibold text-[#2E6F40] block truncate"
+                className="text-[15px] font-semibold leading-tight text-[#2E6F40] block truncate"
               />
             </div>
 
             {/* Расходы — деликатный терракотовый акцент */}
-            <div className="relative overflow-hidden bg-[#FFFFFF] border border-[#EFE0D7] rounded-2xl px-2.5 sm:px-3 py-3 min-w-0 flex flex-col justify-between gap-2">
+            <div className="relative overflow-hidden bg-[#FFFFFF] border border-[#EFE0D7] rounded-2xl px-2.5 sm:px-3 py-2.5 min-w-0 flex flex-col justify-between gap-1.5">
               <span
                 aria-hidden="true"
                 className="absolute inset-x-0 top-0 h-[2px] bg-[#C2410C]/45"
@@ -1168,14 +1133,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                 <span className="w-5 h-5 rounded-md bg-[#F7EBE3] text-[#C2410C] flex items-center justify-center shrink-0">
                   <ArrowUpRight className="w-3 h-3" />
                 </span>
-                <span className="text-[11px] font-medium text-[#7A5445] truncate">
+                <span className="text-[11px] font-medium text-[#71717A] truncate">
                   Расходы
                 </span>
               </div>
               <AmountText
                 amount={metrics.expense}
                 sign={metrics.expense > 0 ? 'minus' : 'none'}
-                className="text-[14px] sm:text-[15px] font-semibold text-[#C2410C] block truncate"
+                className="text-[15px] font-semibold leading-tight text-[#C2410C] block truncate"
               />
             </div>
           </section>
@@ -1206,7 +1171,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
-            <span className="block text-[13px] font-semibold leading-tight">
+            <span className="block text-[13px] font-medium leading-tight">
               История
             </span>
             <span className="block text-[11px] text-[#71717A] mt-0.5 tabular-nums truncate">
@@ -1227,7 +1192,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
-            <span className="block text-[13px] font-semibold leading-tight">
+            <span className="block text-[13px] font-medium leading-tight">
               Обязательства
             </span>
             <span
