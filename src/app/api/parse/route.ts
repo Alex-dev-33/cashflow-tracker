@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import { CATEGORIES, type Category, type TransactionType } from '@/types/database';
+import { normalizeTags } from '@/lib/tags';
 
 export const maxDuration = 60;
 
@@ -11,6 +12,7 @@ interface ParsedTransactionDTO {
   category: Category;
   title: string;
   date_offset_days: number;
+  tags: string[];
 }
 
 interface ParseResponseDTO {
@@ -54,14 +56,19 @@ const RESPONSE_SCHEMA: Schema = {
           },
           title: {
             type: Type.STRING,
-            description: 'Короткое название с заглавной буквы (1–3 слова)',
+            description: 'Короткое название с заглавной буквы (1–3 слова), без суммы и без тегов',
           },
           date_offset_days: {
             type: Type.INTEGER,
             description: '0 — сегодня, -1 — вчера, -2 — позавчера',
           },
+          tags: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Опциональные теги в нижнем регистре без символа #, только если пользователь явно указал их (#тег или «с тегом ...»); иначе []',
+          },
         },
-        required: ['type', 'amount', 'category', 'title', 'date_offset_days'],
+        required: ['type', 'amount', 'category', 'title', 'date_offset_days', 'tags'],
       },
     },
     transcript: {
@@ -81,7 +88,7 @@ const RESPONSE_SCHEMA: Schema = {
 function buildSystemPrompt(currentDate: string): string {
   return `Извлеки все доходы и расходы из текста или аудио (дата: ${currentDate}) в JSON по схеме.
 Правила:
-- Несколько операций в одной фразе разбивай на отдельные элементы массива transactions. Для каждой операции определяй категорию и дату НЕЗАВИСИМО от соседних операций.
+- Несколько операций в одной фразе разбивай на отдельные элементы массива transactions. Для каждой операции определяй категорию, дату и теги НЕЗАВИСИМО от соседних операций.
 - Сленг: сотка=100, пятихатка=500, косарь=1000, полторашка=1500, 2.5к=2500.
 - Категории строго из списка:
   - Продукты (супермаркет, еда домой, Пятёрочка, Магнит, Лента, рынок)
@@ -96,7 +103,8 @@ function buildSystemPrompt(currentDate: string): string {
   - Доходы (зарплата, аванс, стипендия, кэшбэк, перевод в плюс)
 - Для type="income" всегда ставь category="Доходы".
 - date_offset_days: 0 (сегодня/не указано), -1 (вчера), -2 (позавчера).
-- title: чистое короткое название без суммы (например: «Кофе», «Стрижка», «Продукты»).
+- tags: извлекай теги ТОЛЬКО если пользователь явно указал хэштег (#поездка, #ремонт) или произнёс «тег ...», «с тегом ...», «хэштег ...». Возвращай слова в нижнем регистре без символа #. Не придумывай теги от себя: если теги не упомянуты — возвращай [].
+- title: чистое короткое название без суммы и без упоминания тега (например: «Кофе», «Стрижка», «Продукты»).
 - Если нет суммы или финансовой операции — верни transactions: [] и пояснение в error.`;
 }
 
@@ -368,6 +376,7 @@ export async function POST(req: NextRequest) {
               category: safeCategory,
               title: item.title.trim(),
               date_offset_days: safeOffset,
+              tags: normalizeTags(item.tags),
             };
           })
       : [];

@@ -15,12 +15,14 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  RefreshCw,
   Wallet,
   X,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
   Category,
+  Goal,
   InputMethod,
   Obligation,
   Transaction,
@@ -42,24 +44,37 @@ import {
   shiftMonthYear,
   toDateInputValue,
 } from '@/lib/format';
+import { normalizeTags } from '@/lib/tags';
 import { triggerHaptic } from '@/lib/haptics';
 import { usePrivacy } from '@/context/PrivacyContext';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { AppHeader } from '@/components/AppHeader';
 import { AmountText } from '@/components/AmountText';
-import { HistorySkeleton, ObligationsSkeleton } from '@/components/Skeletons';
+import { AnimatedAmountText } from '@/components/AnimatedAmountText';
+import {
+  GoalsSkeleton,
+  HistorySkeleton,
+  ObligationsSkeleton,
+} from '@/components/Skeletons';
 import { HistoryList } from '@/components/HistoryList';
 import { ObligationsList } from '@/components/ObligationsList';
+import { GoalsList } from '@/components/GoalsList';
 import { BottomDock, type ToastState } from '@/components/BottomDock';
 import { TransactionSheet } from '@/components/TransactionSheet';
 import { ObligationSheet } from '@/components/ObligationSheet';
+import { GoalSheet } from '@/components/GoalSheet';
+import {
+  GoalTransferSheet,
+  type GoalTransferRequest,
+} from '@/components/GoalTransferSheet';
 import { MonthPickerSheet } from '@/components/MonthPickerSheet';
 import {
   RolloverObligationsSheet,
   type RolloverResult,
 } from '@/components/RolloverObligationsSheet';
 
-type ActiveTab = 'history' | 'obligations';
+type ActiveTab = 'history' | 'obligations' | 'goals';
 type HeroTone = 'emerald' | 'amber' | 'coral' | 'neutral';
 
 interface DashboardShellProps {
@@ -72,6 +87,7 @@ interface ParsedTransactionDTO {
   category: Category;
   title: string;
   date_offset_days: number;
+  tags?: string[];
 }
 
 interface ParseApiResponse {
@@ -80,8 +96,15 @@ interface ParseApiResponse {
   error: string | null;
 }
 
+interface PendingDeleteState {
+  tx: Transaction;
+  month: string;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 const emptySubscribe = () => () => {};
 const CARRYOVER_PAGE_SIZE = 1000;
+const UNDO_DELETE_DELAY_MS = 4000;
 
 const HERO_TONE_STYLES: Record<
   HeroTone,
@@ -180,7 +203,7 @@ async function queryMonthData(month: string) {
   const { startISO, endISO } = getMonthBoundsISO(month);
   const targetNextMonth = shiftMonthYear(month, 1);
 
-  const [txResult, obResult, nextObCountResult, carryoverResult] =
+  const [txResult, obResult, nextObCountResult, carryoverResult, goalsResult] =
     await Promise.all([
       supabase
         .from('transactions')
@@ -199,9 +222,20 @@ async function queryMonthData(month: string) {
         .select('id', { count: 'exact', head: true })
         .eq('month_year', targetNextMonth),
       fetchCarryoverBalance(startISO),
+      supabase
+        .from('goals')
+        .select('*')
+        .order('is_archived', { ascending: true })
+        .order('created_at', { ascending: false }),
     ]);
 
-  return { txResult, obResult, nextObCountResult, carryoverResult };
+  return {
+    txResult,
+    obResult,
+    nextObCountResult,
+    carryoverResult,
+    goalsResult,
+  };
 }
 
 export function DashboardShell({ userEmail }: DashboardShellProps) {
@@ -214,6 +248,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [obligations, setObligations] = useState<Obligation[]>([]);
+  const [goals, setGoals] = useState<Goal[]>([]);
   const [carryoverBalance, setCarryoverBalance] = useState<number>(0);
   const [storedMonthsWithData, setStoredMonthsWithData] = useState<Set<string>>(
     () => new Set()
@@ -230,6 +265,12 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [isParsingVoice, setIsParsingVoice] = useState(false);
 
   const pendingSaveRef = useRef<Promise<Transaction[]> | null>(null);
+  const pendingDeleteRef = useRef<PendingDeleteState | null>(null);
+  const selectedMonthRef = useRef<string>(selectedMonth);
+
+  useEffect(() => {
+    selectedMonthRef.current = selectedMonth;
+  }, [selectedMonth]);
 
   const isHydrated = useSyncExternalStore(
     emptySubscribe,
@@ -242,10 +283,23 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [obSheetOpen, setObSheetOpen] = useState(false);
   const [editingOb, setEditingOb] = useState<Obligation | null>(null);
+  const [goalSheetOpen, setGoalSheetOpen] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [transferSheetOpen, setTransferSheetOpen] = useState(false);
+  const [transferRequest, setTransferRequest] =
+    useState<GoalTransferRequest | null>(null);
   const [rolloverSheetOpen, setRolloverSheetOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
   const loading = loadedMonth !== selectedMonth;
+
+  const anySheetOpen =
+    txSheetOpen ||
+    obSheetOpen ||
+    goalSheetOpen ||
+    transferSheetOpen ||
+    rolloverSheetOpen ||
+    monthPickerOpen;
 
   const nextMonth = useMemo(
     () => shiftMonthYear(selectedMonth, 1),
@@ -260,12 +314,17 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const showToast = useCallback(
     (
       message: string,
-      options?: { editableTx?: Transaction | null; isError?: boolean }
+      options?: {
+        editableTx?: Transaction | null;
+        undoAvailable?: boolean;
+        isError?: boolean;
+      }
     ) => {
       setToast({
         id: Date.now(),
         message,
         editableTx: options?.editableTx ?? null,
+        undoAvailable: options?.undoAvailable ?? false,
         isError: options?.isError ?? false,
       });
     },
@@ -279,35 +338,39 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const fetchMonthsIndex = useCallback(async () => {
+    const [txDatesRes, obMonthsRes] = await Promise.all([
+      supabase.from('transactions').select('created_at'),
+      supabase.from('obligations').select('month_year'),
+    ]);
+
+    const nextSet = new Set<string>();
+    const txRows =
+      (txDatesRes.data as Array<{ created_at: string }> | null) ?? [];
+    const obRows =
+      (obMonthsRes.data as Array<{ month_year: string }> | null) ?? [];
+
+    for (const row of txRows) {
+      if (row.created_at) {
+        nextSet.add(getMonthYearFromISO(row.created_at));
+      }
+    }
+    for (const row of obRows) {
+      if (row.month_year) {
+        nextSet.add(row.month_year);
+      }
+    }
+
+    return nextSet;
+  }, []);
+
   // Загружаем список всех месяцев, где есть операции или обязательства (для точек в MonthPickerSheet)
   useEffect(() => {
     let active = true;
 
     async function loadMonthsIndex() {
-      const [txDatesRes, obMonthsRes] = await Promise.all([
-        supabase.from('transactions').select('created_at'),
-        supabase.from('obligations').select('month_year'),
-      ]);
-
+      const nextSet = await fetchMonthsIndex();
       if (!active) return;
-
-      const nextSet = new Set<string>();
-      const txRows =
-        (txDatesRes.data as Array<{ created_at: string }> | null) ?? [];
-      const obRows =
-        (obMonthsRes.data as Array<{ month_year: string }> | null) ?? [];
-
-      for (const row of txRows) {
-        if (row.created_at) {
-          nextSet.add(getMonthYearFromISO(row.created_at));
-        }
-      }
-      for (const row of obRows) {
-        if (row.month_year) {
-          nextSet.add(row.month_year);
-        }
-      }
-
       setStoredMonthsWithData(nextSet);
     }
 
@@ -315,7 +378,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchMonthsIndex]);
 
   const monthsWithData = useMemo(() => {
     const next = new Set(storedMonthsWithData);
@@ -340,13 +403,25 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
       month: string,
       results: Awaited<ReturnType<typeof queryMonthData>>
     ) => {
-      const { txResult, obResult, nextObCountResult, carryoverResult } = results;
+      const {
+        txResult,
+        obResult,
+        nextObCountResult,
+        carryoverResult,
+        goalsResult,
+      } = results;
 
       if (txResult.error) {
         console.error('Ошибка загрузки transactions:', txResult.error);
         showToast('Не удалось загрузить историю операций', { isError: true });
       } else {
-        setTransactions((txResult.data as Transaction[]) ?? []);
+        const normalizedTx = ((txResult.data as Transaction[]) ?? []).map(
+          (tx) => ({
+            ...tx,
+            tags: normalizeTags(tx.tags ?? []),
+          })
+        );
+        setTransactions(normalizedTx);
       }
 
       if (obResult.error) {
@@ -376,6 +451,13 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         setCarryoverBalance(carryoverResult.balance);
       }
 
+      if (goalsResult.error) {
+        console.error('Ошибка загрузки goals:', goalsResult.error);
+        showToast('Не удалось загрузить цели', { isError: true });
+      } else {
+        setGoals((goalsResult.data as Goal[]) ?? []);
+      }
+
       setLoadedMonth(month);
     },
     [showToast]
@@ -385,6 +467,56 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     const results = await queryMonthData(selectedMonth);
     applyMonthResults(selectedMonth, results);
   }, [selectedMonth, applyMonthResults]);
+
+  // Отложенное финальное удаление из БД (после 4 сек окна отмены)
+  const commitPendingDelete = useCallback(
+    async (pending: PendingDeleteState) => {
+      const { error } = await supabase
+        .from('transactions')
+        .delete()
+        .eq('id', pending.tx.id);
+
+      if (error) {
+        console.error('Ошибка удаления операции:', error);
+        triggerHaptic('error');
+        if (selectedMonthRef.current === pending.month) {
+          setTransactions((prev) =>
+            prev.some((item) => item.id === pending.tx.id)
+              ? prev
+              : [pending.tx, ...prev].sort(
+                  (a, b) =>
+                    new Date(b.created_at).getTime() -
+                    new Date(a.created_at).getTime()
+                )
+          );
+        }
+        showToast('Не удалось удалить операцию', { isError: true });
+        return;
+      }
+
+      // Если удалили оплату обязательства — перезагружаем данные, чтобы подхватить откат триггера БД
+      if (pending.tx.obligation_id && selectedMonthRef.current === pending.month) {
+        const results = await queryMonthData(pending.month);
+        applyMonthResults(pending.month, results);
+      }
+    },
+    [applyMonthResults, showToast]
+  );
+
+  const flushPendingDelete = useCallback(() => {
+    const pending = pendingDeleteRef.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingDeleteRef.current = null;
+    void commitPendingDelete(pending);
+  }, [commitPendingDelete]);
+
+  // Фиксируем отложенное удаление при уходе со страницы или смене месяца
+  useEffect(() => {
+    return () => {
+      flushPendingDelete();
+    };
+  }, [selectedMonth, flushPendingDelete]);
 
   useEffect(() => {
     let active = true;
@@ -401,6 +533,16 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     };
   }, [selectedMonth, applyMonthResults]);
 
+  const handlePullRefresh = useCallback(async () => {
+    flushPendingDelete();
+    const [results, nextMonths] = await Promise.all([
+      queryMonthData(selectedMonth),
+      fetchMonthsIndex(),
+    ]);
+    applyMonthResults(selectedMonth, results);
+    setStoredMonthsWithData(nextMonths);
+  }, [selectedMonth, flushPendingDelete, fetchMonthsIndex, applyMonthResults]);
+
   const rolloverDismissed = useMemo(() => {
     if (!isHydrated) return true;
     if (dismissedMonths[selectedMonth]) return true;
@@ -414,9 +556,40 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     }
   }, [isHydrated, dismissedMonths, selectedMonth]);
 
+  const activeGoalsCount = useMemo(
+    () => goals.filter((g) => !g.is_archived).length,
+    [goals]
+  );
+
+  const activeGoalsSaved = useMemo(
+    () =>
+      Math.round(
+        goals
+          .filter((g) => !g.is_archived)
+          .reduce((acc, g) => acc + (Number(g.saved_amount) || 0), 0) * 100
+      ) / 100,
+    [goals]
+  );
+
+  const existingTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const tx of transactions) {
+      for (const tag of tx.tags ?? []) {
+        if (tag) set.add(tag);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
+  }, [transactions]);
+
   const metrics = useMemo(
-    () => calculateMonthMetrics(transactions, obligations, carryoverBalance),
-    [transactions, obligations, carryoverBalance]
+    () =>
+      calculateMonthMetrics(
+        transactions,
+        obligations,
+        carryoverBalance,
+        activeGoalsSaved
+      ),
+    [transactions, obligations, carryoverBalance, activeGoalsSaved]
   );
 
   const dailyLimit = useMemo(() => {
@@ -542,7 +715,152 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     }
   };
 
-  // ИИ-парсинг (голос или текст) + оптимистичное сохранение
+  // Быстрый повтор операции на сегодня (по свайпу влево)
+  const handleRepeatTransaction = useCallback(
+    async (tx: Transaction) => {
+      const nowISO = new Date().toISOString();
+      const targetMonth = getMonthYearFromISO(nowISO);
+      const matchesCurrentMonth = targetMonth === selectedMonth;
+
+      const rowToInsert = {
+        type: tx.type,
+        amount: Number(tx.amount),
+        category: tx.category,
+        title: tx.title,
+        raw_input: null,
+        input_method: 'text' as InputMethod,
+        obligation_id: null,
+        tags: normalizeTags(tx.tags ?? []),
+        created_at: nowISO,
+      };
+
+      const tempItem: Transaction = {
+        ...rowToInsert,
+        id: `temp-repeat-${Date.now()}`,
+      };
+
+      if (matchesCurrentMonth) {
+        setTransactions((prev) =>
+          [tempItem, ...prev].sort(
+            (a, b) =>
+              new Date(b.created_at).getTime() -
+              new Date(a.created_at).getTime()
+          )
+        );
+      }
+
+      showToast(
+        matchesCurrentMonth
+          ? `Повторено: ${tx.title} • ${tx.type === 'income' ? '+' : '−'}${formatRub(tx.amount)}`
+          : `Повторено на сегодня: ${tx.title}`,
+        { editableTx: tempItem }
+      );
+
+      const savePromise = (async (): Promise<Transaction[]> => {
+        const { data: insertedRow, error } = await supabase
+          .from('transactions')
+          .insert(rowToInsert)
+          .select('*')
+          .single();
+
+        if (error || !insertedRow) {
+          throw error ?? new Error('Не удалось повторить операцию');
+        }
+
+        const saved: Transaction = {
+          ...(insertedRow as Transaction),
+          tags: normalizeTags((insertedRow as Transaction).tags ?? []),
+        };
+
+        setStoredMonthsWithData((prev) => {
+          const next = new Set(prev);
+          next.add(targetMonth);
+          return next;
+        });
+
+        if (matchesCurrentMonth) {
+          setTransactions((prev) =>
+            [saved, ...prev.filter((item) => item.id !== tempItem.id)].sort(
+              (a, b) =>
+                new Date(b.created_at).getTime() -
+                new Date(a.created_at).getTime()
+            )
+          );
+        }
+
+        setToast((current) =>
+          current && current.editableTx?.id === tempItem.id
+            ? { ...current, editableTx: saved }
+            : current
+        );
+
+        return [saved];
+      })();
+
+      pendingSaveRef.current = savePromise;
+
+      savePromise.catch((err) => {
+        console.error('Ошибка повтора операции:', err);
+        if (matchesCurrentMonth) {
+          setTransactions((prev) =>
+            prev.filter((item) => item.id !== tempItem.id)
+          );
+        }
+        triggerHaptic('error');
+        showToast('Не удалось повторить операцию', { isError: true });
+      });
+    },
+    [selectedMonth, showToast]
+  );
+
+  // Быстрое удаление по свайпу влево с отменой за 4 секунды в Toast
+  const handleSoftDeleteTransaction = useCallback(
+    (tx: Transaction) => {
+      if (tx.id.startsWith('temp-')) return;
+
+      flushPendingDelete();
+      triggerHaptic('light');
+
+      setTransactions((prev) => prev.filter((item) => item.id !== tx.id));
+
+      const month = selectedMonth;
+      const timer = setTimeout(() => {
+        const current = pendingDeleteRef.current;
+        if (current && current.tx.id === tx.id) {
+          pendingDeleteRef.current = null;
+          void commitPendingDelete(current);
+        }
+      }, UNDO_DELETE_DELAY_MS);
+
+      pendingDeleteRef.current = { tx, month, timer };
+      showToast(`Удалено: ${tx.title}`, { undoAvailable: true });
+    },
+    [selectedMonth, flushPendingDelete, commitPendingDelete, showToast]
+  );
+
+  const handleUndoDelete = useCallback(() => {
+    const pending = pendingDeleteRef.current;
+    if (!pending) return;
+
+    clearTimeout(pending.timer);
+    pendingDeleteRef.current = null;
+
+    if (selectedMonthRef.current === pending.month) {
+      setTransactions((prev) =>
+        prev.some((item) => item.id === pending.tx.id)
+          ? prev
+          : [pending.tx, ...prev].sort(
+              (a, b) =>
+                new Date(b.created_at).getTime() -
+                new Date(a.created_at).getTime()
+            )
+      );
+    }
+
+    showToast(`Возвращено: ${pending.tx.title}`);
+  }, [showToast]);
+
+  // ИИ-парсинг (голос или текст) + оптимистичное сохранение с #тегами
   const parseAndSaveWithAI = useCallback(
     async (payload: { audio?: Blob; text?: string }): Promise<boolean> => {
       try {
@@ -597,6 +915,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           raw_input: rawInput,
           input_method: method,
           obligation_id: null,
+          tags: normalizeTags(item.tags ?? []),
           created_at: getISOFromDateOffset(
             item.date_offset_days,
             selectedMonth
@@ -645,7 +964,10 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             throw insertError ?? new Error('Не удалось сохранить в базу');
           }
 
-          const saved = insertedRows as Transaction[];
+          const saved = (insertedRows as Transaction[]).map((row) => ({
+            ...row,
+            tags: normalizeTags(row.tags ?? []),
+          }));
 
           setStoredMonthsWithData((prev) => {
             const next = new Set(prev);
@@ -724,6 +1046,13 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     onCancel: () => showToast('Запись отменена'),
   });
 
+  // Pull-to-refresh на главном экране
+  const { pullDistance, progress, isReadyToRefresh, isRefreshing } =
+    usePullToRefresh({
+      disabled: anySheetOpen || isRecording || isParsingVoice,
+      onRefresh: handlePullRefresh,
+    });
+
   // Атомарная оплата обязательства
   const handlePayObligation = async (ob: Obligation) => {
     if (ob.is_paid || payingId) return;
@@ -745,6 +1074,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           raw_input: null,
           input_method: 'obligation',
           obligation_id: ob.id,
+          tags: [],
           created_at: paymentTime,
         })
         .select('id')
@@ -799,6 +1129,28 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     setObSheetOpen(true);
   };
 
+  const openNewGoal = () => {
+    setEditingGoal(null);
+    setGoalSheetOpen(true);
+  };
+
+  const openEditGoal = (goal: Goal) => {
+    setEditingGoal(goal);
+    setGoalSheetOpen(true);
+  };
+
+  const openTransferGoal = (goal: Goal, mode: 'deposit' | 'withdraw') => {
+    setTransferRequest({ goal, mode });
+    setTransferSheetOpen(true);
+  };
+
+  const handleGoalMutation = async (message?: string) => {
+    await fetchMonthData();
+    if (message) {
+      showToast(message);
+    }
+  };
+
   const handleFixFromToast = async () => {
     const target = toast?.editableTx;
     if (!target) return;
@@ -821,10 +1173,11 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   };
 
   const handleSignOut = async () => {
+    flushPendingDelete();
     await supabase.auth.signOut();
   };
 
-  // Подпись для вкладки «Обязательства» — однозначно отвечает, что предстоит оплатить
+  // Подпись для вкладки «Обязательства»
   const obligationsTabStatus = useMemo(() => {
     if (loading) {
       return { label: 'Предстоящие', className: 'text-[#71717A]' };
@@ -850,9 +1203,47 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     return { label: 'Предстоящие', className: 'text-[#71717A]' };
   }, [loading, overdueCount, unpaidCount, obligations.length]);
 
+  const showPullIndicator = pullDistance > 4 || isRefreshing;
+
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-[#18181B]">
       <div className="max-w-md mx-auto min-h-screen flex flex-col px-4 pt-3 pb-28">
+        {/* Аккуратный индикатор Pull-to-refresh */}
+        <div
+          aria-hidden={!showPullIndicator}
+          style={{
+            height: `${showPullIndicator ? Math.max(pullDistance, isRefreshing ? 44 : 0) : 0}px`,
+          }}
+          className={`overflow-hidden flex items-center justify-center ${
+            pullDistance > 0 && !isRefreshing
+              ? 'transition-none'
+              : 'transition-[height] duration-250 ease-out'
+          }`}
+        >
+          <div
+            style={{ opacity: isRefreshing ? 1 : Math.min(1, progress * 1.2) }}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FFFFFF] border border-[#E8E5DC] text-xs font-medium text-[#71717A]"
+          >
+            <RefreshCw
+              style={{
+                transform: isRefreshing
+                  ? undefined
+                  : `rotate(${Math.round(progress * 270)}deg)`,
+              }}
+              className={`w-3.5 h-3.5 text-[#18181B] ${
+                isRefreshing ? 'animate-spin' : ''
+              }`}
+            />
+            <span>
+              {isRefreshing
+                ? 'Обновляем...'
+                : isReadyToRefresh
+                  ? 'Отпустите для обновления'
+                  : 'Потяните, чтобы обновить'}
+            </span>
+          </div>
+        </div>
+
         {/* Единая шапка с сегментированным переключателем */}
         <div className="mb-3">
           <AppHeader
@@ -961,7 +1352,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
                 {dailyLimit?.mode === 'today' && (
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${heroVisual.pillClass}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0 transition-colors duration-300 ${heroVisual.pillClass}`}
                   >
                     <span
                       aria-hidden="true"
@@ -994,7 +1385,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                 )}
               </div>
 
-              {/* Главная сумма (тап переключает приватный режим) */}
+              {/* Главная сумма с плавной анимацией цифр (тап переключает приватный режим) */}
               <button
                 type="button"
                 onClick={togglePrivacy}
@@ -1005,11 +1396,11 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                     : 'Нажмите, чтобы скрыть суммы'
                 }
                 aria-label={isPrivate ? 'Показать суммы' : 'Скрыть суммы'}
-                className={`block text-left text-[36px] leading-none font-bold tracking-[-0.025em] mt-1.5 rounded-xl -mx-1 px-1 active:opacity-80 transition-opacity cursor-pointer ${
+                className={`block text-left text-[36px] leading-none font-bold tracking-[-0.025em] mt-1.5 rounded-xl -mx-1 px-1 active:opacity-80 transition-colors duration-300 cursor-pointer ${
                   metrics.safeToSpend < 0 ? 'text-[#FCA5A5]' : 'text-[#FAF9F6]'
                 }`}
               >
-                <AmountText
+                <AnimatedAmountText
                   amount={metrics.safeToSpend}
                   sign="auto"
                   currencyClassName="opacity-45 font-medium"
@@ -1081,7 +1472,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             </div>
           </section>
 
-          {/* Три карточки показателей с разным визуальным весом (уровень радиуса 16px, без теней) */}
+          {/* Три карточки показателей с разным визуальным весом */}
           <section className="grid grid-cols-3 gap-2">
             {/* Баланс — нейтральная опорная карточка */}
             <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl px-2.5 sm:px-3 py-2.5 min-w-0 flex flex-col justify-between gap-1.5">
@@ -1145,7 +1536,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             </div>
           </section>
 
-          {/* Прозрачная строка переходящего остатка (показывается только при ненулевом хвосте) */}
+          {/* Прозрачная строка переходящего остатка */}
           {!loading && metrics.carryover !== 0 && (
             <div className="px-3.5 py-2 rounded-xl bg-[#EFECE4]/70 border border-[#E6E3DA] flex items-center justify-between gap-2 text-[11px] text-[#71717A]">
               <span>Перенесено с прошлых месяцев</span>
@@ -1160,74 +1551,118 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           )}
         </div>
 
-        {/* Переключатель: прошлое (История) vs предстоящее (Обязательства) */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[#EAE8E1] rounded-2xl mb-4">
+        {/* Переключатель трёх вкладок: История | Обязательства | Цели */}
+        <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE8E1] rounded-2xl mb-4">
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`py-2 px-3 rounded-xl text-left transition-colors cursor-pointer ${
+            className={`py-2 px-2 rounded-xl text-center transition-colors cursor-pointer ${
               activeTab === 'history'
                 ? 'bg-[#FFFFFF] text-[#18181B]'
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
-            <span className="block text-[13px] font-medium leading-tight">
+            <span className="block text-[12px] sm:text-[13px] font-medium leading-tight truncate">
               История
             </span>
-            <span className="block text-[11px] text-[#71717A] mt-0.5 tabular-nums truncate">
+            <span className="block text-[10px] sm:text-[11px] text-[#71717A] mt-0.5 tabular-nums truncate">
               {loading
-                ? 'Уже учтено'
+                ? 'Операции'
                 : transactions.length > 0
-                  ? `Операций · ${transactions.length}`
-                  : 'Пока пусто'}
+                  ? `${transactions.length} шт.`
+                  : 'Пусто'}
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('obligations')}
-            className={`py-2 px-3 rounded-xl text-left transition-colors cursor-pointer ${
+            className={`py-2 px-2 rounded-xl text-center transition-colors cursor-pointer ${
               activeTab === 'obligations'
                 ? 'bg-[#FFFFFF] text-[#18181B]'
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
-            <span className="block text-[13px] font-medium leading-tight">
+            <span className="block text-[12px] sm:text-[13px] font-medium leading-tight truncate">
               Обязательства
             </span>
             <span
-              className={`block text-[11px] mt-0.5 tabular-nums truncate ${obligationsTabStatus.className}`}
+              className={`block text-[10px] sm:text-[11px] mt-0.5 tabular-nums truncate ${obligationsTabStatus.className}`}
             >
               {obligationsTabStatus.label}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('goals')}
+            className={`py-2 px-2 rounded-xl text-center transition-colors cursor-pointer ${
+              activeTab === 'goals'
+                ? 'bg-[#FFFFFF] text-[#18181B]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <span className="block text-[12px] sm:text-[13px] font-medium leading-tight truncate">
+              Цели
+            </span>
+            <span className="block text-[10px] sm:text-[11px] mt-0.5 tabular-nums truncate">
+              {loading ? (
+                <span className="text-[#71717A]">Копилки</span>
+              ) : activeGoalsSaved > 0 ? (
+                <AmountText
+                  amount={activeGoalsSaved}
+                  sign="none"
+                  className="text-[#2E6F40] font-medium"
+                />
+              ) : activeGoalsCount > 0 ? (
+                <span className="text-[#71717A]">{activeGoalsCount} шт.</span>
+              ) : (
+                <span className="text-[#71717A]">Копилки</span>
+              )}
+            </span>
+          </button>
         </div>
 
-        {/* Контент активной вкладки */}
+        {/* Контент активной вкладки с мягким переходом */}
         <main className="flex-1">
           {loading ? (
             activeTab === 'history' ? (
               <HistorySkeleton />
-            ) : (
+            ) : activeTab === 'obligations' ? (
               <ObligationsSkeleton />
+            ) : (
+              <GoalsSkeleton />
             )
-          ) : activeTab === 'history' ? (
-            <HistoryList
-              transactions={transactions}
-              onEditTransaction={openEditTransaction}
-            />
           ) : (
-            <ObligationsList
-              selectedMonth={selectedMonth}
-              nextMonthLabel={nextMonthLabel}
-              canRollover={canRollover}
-              obligations={obligations}
-              payingId={payingId}
-              onAddObligation={openNewObligation}
-              onEditObligation={openEditObligation}
-              onPayObligation={handlePayObligation}
-              onOpenRollover={() => setRolloverSheetOpen(true)}
-            />
+            <div key={activeTab} className="animate-tab-enter">
+              {activeTab === 'history' ? (
+                <HistoryList
+                  transactions={transactions}
+                  onEditTransaction={openEditTransaction}
+                  onRepeatTransaction={handleRepeatTransaction}
+                  onDeleteTransaction={handleSoftDeleteTransaction}
+                />
+              ) : activeTab === 'obligations' ? (
+                <ObligationsList
+                  selectedMonth={selectedMonth}
+                  nextMonthLabel={nextMonthLabel}
+                  canRollover={canRollover}
+                  obligations={obligations}
+                  payingId={payingId}
+                  onAddObligation={openNewObligation}
+                  onEditObligation={openEditObligation}
+                  onPayObligation={handlePayObligation}
+                  onOpenRollover={() => setRolloverSheetOpen(true)}
+                />
+              ) : (
+                <GoalsList
+                  goals={goals}
+                  onAddGoal={openNewGoal}
+                  onEditGoal={openEditGoal}
+                  onTransferGoal={openTransferGoal}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
@@ -1243,9 +1678,10 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onCancelRecording={cancelRecording}
         onOpenManualInput={openNewTransaction}
         onFixFromToast={handleFixFromToast}
+        onUndoFromToast={handleUndoDelete}
       />
 
-      {/* Шторки ввода, редактирования, переноса и выбора месяца */}
+      {/* Шторки ввода, редактирования, целей, переноса и выбора месяца */}
       <TransactionSheet
         isOpen={txSheetOpen}
         onClose={() => setTxSheetOpen(false)}
@@ -1253,6 +1689,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onAiTextSubmit={(text) => parseAndSaveWithAI({ text })}
         selectedMonth={selectedMonth}
         transactionToEdit={editingTx}
+        existingTags={existingTags}
       />
 
       <ObligationSheet
@@ -1261,6 +1698,21 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onSaved={fetchMonthData}
         selectedMonth={selectedMonth}
         obligationToEdit={editingOb}
+      />
+
+      <GoalSheet
+        isOpen={goalSheetOpen}
+        onClose={() => setGoalSheetOpen(false)}
+        onSaved={handleGoalMutation}
+        goalToEdit={editingGoal}
+      />
+
+      <GoalTransferSheet
+        isOpen={transferSheetOpen}
+        onClose={() => setTransferSheetOpen(false)}
+        transfer={transferRequest}
+        safeToSpend={metrics.safeToSpend}
+        onCompleted={handleGoalMutation}
       />
 
       <RolloverObligationsSheet

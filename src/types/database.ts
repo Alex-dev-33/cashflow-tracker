@@ -26,6 +26,7 @@ export interface Transaction {
   raw_input: string | null;
   input_method: InputMethod;
   obligation_id: string | null;
+  tags: string[];
   created_at: string;
 }
 
@@ -38,4 +39,14 @@ export interface Obligation {
   month_year: string;
   is_paid: boolean;
   paid_at: string | null;
+}
+
+export interface Goal {
+  id: string;
+  title: string;
+  target_amount: number;
+  saved_amount: number;
+  deadline: string | null;
+  is_archived: boolean;
+  created_at: string;
 }

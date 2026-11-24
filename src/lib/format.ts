@@ -6,6 +6,7 @@ export interface MonthMetrics {
   carryover: number;
   balance: number;
   unpaidObligations: number;
+  goalsSaved: number;
   safeToSpend: number;
 }
 
@@ -205,6 +206,16 @@ export function formatDayHeader(dateKey: string): string {
   return `${Number(dayStr)} ${MONTHS_GENITIVE_RU[monthIndex] ?? monthStr}`;
 }
 
+/** Форматирует дату вида '2026-12-25' -> '25 декабря' (или с годом, если год другой) */
+export function formatShortDateRu(dateStr: string): string {
+  const [yearStr, monthStr, dayStr] = dateStr.split('-');
+  const monthIndex = Number(monthStr) - 1;
+  const monthName = MONTHS_GENITIVE_RU[monthIndex] ?? monthStr;
+  const currentYear = String(new Date().getFullYear());
+  const base = `${Number(dayStr)} ${monthName}`;
+  return yearStr && yearStr !== currentYear ? `${base} ${yearStr}` : base;
+}
+
 /** Форматирует сумму в рублях: 12500 -> '12 500 ₽', -350 -> '−350 ₽' */
 export function formatRub(
   value: number,
@@ -222,11 +233,12 @@ export function formatRub(
   return `${formatted} ₽`;
 }
 
-/** Детерминированный расчет всех финансовых метрик месяца с учетом переходящего остатка */
+/** Детерминированный расчет всех финансовых метрик месяца с учетом переходящего остатка и целей */
 export function calculateMonthMetrics(
   transactions: Transaction[],
   obligations: Obligation[],
-  carryover = 0
+  carryover = 0,
+  goalsSaved = 0
 ): MonthMetrics {
   let income = 0;
   let expense = 0;
@@ -252,7 +264,10 @@ export function calculateMonthMetrics(
   const cleanExpense = round2(expense);
   const balance = round2(cleanCarryover + cleanIncome - cleanExpense);
   const cleanUnpaid = round2(unpaidObligations);
-  const safeToSpend = round2(balance - cleanUnpaid);
+  const cleanGoalsSaved = round2(
+    Number.isFinite(goalsSaved) ? Math.max(0, goalsSaved) : 0
+  );
+  const safeToSpend = round2(balance - cleanUnpaid - cleanGoalsSaved);
 
   return {
     income: cleanIncome,
@@ -260,6 +275,7 @@ export function calculateMonthMetrics(
     carryover: cleanCarryover,
     balance,
     unpaidObligations: cleanUnpaid,
+    goalsSaved: cleanGoalsSaved,
     safeToSpend,
   };
 }

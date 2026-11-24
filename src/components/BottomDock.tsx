@@ -11,6 +11,7 @@ export interface ToastState {
   id: number;
   message: string;
   editableTx?: Transaction | null;
+  undoAvailable?: boolean;
   isError?: boolean;
 }
 
@@ -24,6 +25,7 @@ interface BottomDockProps {
   onCancelRecording: () => void;
   onOpenManualInput: () => void;
   onFixFromToast: () => void;
+  onUndoFromToast?: () => void;
 }
 
 function formatTimer(seconds: number): string {
@@ -42,6 +44,7 @@ export function BottomDock({
   onCancelRecording,
   onOpenManualInput,
   onFixFromToast,
+  onUndoFromToast,
 }: BottomDockProps) {
   const levels =
     audioLevels.length > 0 ? audioLevels : IDLE_AUDIO_LEVELS;
@@ -91,7 +94,7 @@ export function BottomDock({
         </div>
       )}
 
-      {/* Всплывающая плашка (Toast) на 4 секунды с кнопкой «Поправить» */}
+      {/* Всплывающая плашка (Toast) на 4 секунды с кнопкой «Поправить» или «Отменить» */}
       {toast && !isRecording && !isParsingVoice && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-sm">
           <div
@@ -103,7 +106,15 @@ export function BottomDock({
           >
             <span className="truncate">{toast.message}</span>
 
-            {toast.editableTx && (
+            {toast.undoAvailable && onUndoFromToast ? (
+              <button
+                type="button"
+                onClick={onUndoFromToast}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-[#FFFFFF]/18 hover:bg-[#FFFFFF]/28 text-[#FAF9F6] font-semibold transition-colors cursor-pointer"
+              >
+                Отменить
+              </button>
+            ) : toast.editableTx ? (
               <button
                 type="button"
                 onClick={onFixFromToast}
@@ -111,7 +122,7 @@ export function BottomDock({
               >
                 Поправить
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       )}

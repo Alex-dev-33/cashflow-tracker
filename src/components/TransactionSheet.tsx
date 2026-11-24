@@ -1,7 +1,15 @@
 'use client';
 
 import { useState, FormEvent, KeyboardEvent } from 'react';
-import { Trash2, Loader2, Sparkles, SlidersHorizontal } from 'lucide-react';
+import {
+  Hash,
+  Loader2,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import {
   CATEGORIES,
@@ -14,6 +22,7 @@ import {
   getDefaultDateForMonth,
   toDateInputValue,
 } from '@/lib/format';
+import { normalizeTags, parseTagsInput } from '@/lib/tags';
 import { triggerHaptic } from '@/lib/haptics';
 import { BottomSheet } from '@/components/BottomSheet';
 
@@ -24,6 +33,7 @@ interface TransactionSheetProps {
   onAiTextSubmit: (text: string) => Promise<boolean>;
   selectedMonth: string;
   transactionToEdit: Transaction | null;
+  existingTags?: string[];
 }
 
 type SheetMode = 'ai' | 'manual';
@@ -52,6 +62,7 @@ function TransactionSheetContent({
   onAiTextSubmit,
   selectedMonth,
   transactionToEdit,
+  existingTags = [],
 }: TransactionSheetProps) {
   const [mode, setMode] = useState<SheetMode>(() =>
     transactionToEdit ? 'manual' : 'ai'
@@ -74,11 +85,20 @@ function TransactionSheetContent({
       ? toDateInputValue(transactionToEdit.created_at)
       : getDefaultDateForMonth(selectedMonth)
   );
+  const [tags, setTags] = useState<string[]>(() =>
+    normalizeTags(transactionToEdit?.tags ?? [])
+  );
+  const [tagDraft, setTagDraft] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = Boolean(transactionToEdit);
+
+  const suggestedTags = existingTags
+    .filter((tag) => !tags.includes(tag))
+    .slice(0, 6);
 
   const handleTypeChange = (nextType: TransactionType) => {
     setType(nextType);
@@ -87,6 +107,30 @@ function TransactionSheetContent({
     } else if (category === 'Доходы') {
       setCategory('Продукты');
     }
+  };
+
+  const commitDraftTags = () => {
+    const parsed = parseTagsInput(tagDraft);
+    if (parsed.length === 0) return;
+    setTags((prev) => normalizeTags([...prev, ...parsed]));
+    setTagDraft('');
+  };
+
+  const handleTagInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',' || e.key === ' ') {
+      if (tagDraft.trim()) {
+        e.preventDefault();
+        commitDraftTags();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+      }
+    } else if (e.key === 'Backspace' && !tagDraft && tags.length > 0) {
+      setTags((prev) => prev.slice(0, -1));
+    }
+  };
+
+  const removeTag = (tagToRemove: string) => {
+    setTags((prev) => prev.filter((t) => t !== tagToRemove));
   };
 
   const handleAiSubmit = async (e?: FormEvent) => {
@@ -135,6 +179,8 @@ function TransactionSheetContent({
       return;
     }
 
+    const finalTags = normalizeTags([...tags, ...parseTagsInput(tagDraft)]);
+
     setSubmitting(true);
 
     try {
@@ -143,6 +189,7 @@ function TransactionSheetContent({
         amount: Math.round(parsedAmount * 100) / 100,
         category,
         title: cleanTitle,
+        tags: finalTags,
         created_at: dateInputToISO(dateStr),
       };
 
@@ -215,7 +262,7 @@ function TransactionSheetContent({
             }}
             className={`py-2 text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               mode === 'ai'
-                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+                ? 'bg-[#FFFFFF] text-[#18181B] border border-[#E6E4DD]'
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
@@ -230,7 +277,7 @@ function TransactionSheetContent({
             }}
             className={`py-2 text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               mode === 'manual'
-                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+                ? 'bg-[#FFFFFF] text-[#18181B] border border-[#E6E4DD]'
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
@@ -251,7 +298,7 @@ function TransactionSheetContent({
         <form onSubmit={handleAiSubmit} className="space-y-3.5">
           <div>
             <label className="block text-xs font-medium text-[#71717A] mb-1.5">
-              Напишите своими словами (можно сразу несколько)
+              Напишите своими словами (можно сразу несколько и с #тегами)
             </label>
             <textarea
               rows={3}
@@ -261,7 +308,7 @@ function TransactionSheetContent({
               onKeyDown={handleAiKeyDown}
               disabled={aiLoading}
               placeholder={
-                'Например: Кофе 350 и такси 420\nИли: Вчера продукты в Пятёрочке 2150\nИли: Пришёл аванс 30000'
+                'Например: Кофе 350 и такси 420 #поездка\nИли: Вчера продукты в Пятёрочке 2150\nИли: Пришёл аванс 30000'
               }
               className="w-full px-3.5 py-3 bg-[#F7F6F2] border border-[#E6E4DD] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] resize-none"
             />
@@ -295,7 +342,7 @@ function TransactionSheetContent({
               onClick={() => handleTypeChange('expense')}
               className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                 type === 'expense'
-                  ? 'bg-[#FFFFFF] text-[#C2410C] shadow-xs border border-[#E6E4DD]'
+                  ? 'bg-[#FFFFFF] text-[#C2410C] border border-[#E6E4DD]'
                   : 'text-[#71717A] hover:text-[#18181B]'
               }`}
             >
@@ -306,7 +353,7 @@ function TransactionSheetContent({
               onClick={() => handleTypeChange('income')}
               className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                 type === 'income'
-                  ? 'bg-[#FFFFFF] text-[#2E6F40] shadow-xs border border-[#E6E4DD]'
+                  ? 'bg-[#FFFFFF] text-[#2E6F40] border border-[#E6E4DD]'
                   : 'text-[#71717A] hover:text-[#18181B]'
               }`}
             >
@@ -381,6 +428,75 @@ function TransactionSheetContent({
                 className="w-full px-3 py-2.5 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-sm text-[#18181B] focus:outline-none focus:border-[#18181B]"
               />
             </div>
+          </div>
+
+          {/* Опциональные #теги */}
+          <div>
+            <label className="block text-xs font-medium text-[#71717A] mb-1">
+              Теги (необязательно)
+            </label>
+
+            {tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-lg bg-[#18181B] text-[#FAF9F6] text-xs font-medium"
+                  >
+                    <span>#{tag}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeTag(tag)}
+                      aria-label={`Удалить тег ${tag}`}
+                      className="p-0.5 rounded hover:bg-white/15 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <Hash className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  onKeyDown={handleTagInputKeyDown}
+                  placeholder="поездка, подарки, ремонт..."
+                  className="w-full pl-8 pr-3 py-2 bg-[#F7F6F2] border border-[#E6E4DD] rounded-xl text-xs text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B]"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={!tagDraft.trim()}
+                onClick={commitDraftTags}
+                aria-label="Добавить тег"
+                className="h-[34px] px-2.5 rounded-xl bg-[#F7F6F2] border border-[#E6E4DD] text-[#18181B] hover:border-[#18181B] disabled:opacity-40 transition-colors cursor-pointer flex items-center justify-center"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            {suggestedTags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {suggestedTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() =>
+                      setTags((prev) => normalizeTags([...prev, tag]))
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-[#F4F2EC] border border-[#E8E5DC] text-[11px] font-medium text-[#71717A] hover:text-[#18181B] hover:border-[#C8C5BC] transition-colors cursor-pointer"
+                  >
+                    +#{tag}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {transactionToEdit?.raw_input && (
