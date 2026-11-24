@@ -57,6 +57,7 @@ export function TransactionSheet(props: TransactionSheetProps) {
 }
 
 function TransactionSheetContent({
+  isOpen,
   onClose,
   onSaved,
   onAiTextSubmit,
@@ -144,10 +145,11 @@ function TransactionSheetContent({
 
     setError(null);
     setAiLoading(true);
-    const ok = await onAiTextSubmit(cleaned);
-    setAiLoading(false);
-
-    if (ok) {
+    try {
+      await onAiTextSubmit(cleaned);
+    } finally {
+      setAiLoading(false);
+      // Плавно сворачиваем шторку и при успехе, и при ошибке (чтобы сразу было видно Toast)
       onClose();
     }
   };
@@ -155,7 +157,7 @@ function TransactionSheetContent({
   const handleAiKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!aiLoading) {
+      if (!aiLoading && isOpen) {
         void handleAiSubmit();
       }
     }
@@ -306,7 +308,7 @@ function TransactionSheetContent({
               value={aiText}
               onChange={(e) => setAiText(e.target.value)}
               onKeyDown={handleAiKeyDown}
-              disabled={aiLoading}
+              disabled={aiLoading || !isOpen}
               placeholder={
                 'Например: Кофе 350 и такси 420 #поездка\nИли: Вчера продукты в Пятёрочке 2150\nИли: Пришёл аванс 30000'
               }
@@ -316,7 +318,7 @@ function TransactionSheetContent({
 
           <button
             type="submit"
-            disabled={aiLoading || !aiText.trim()}
+            disabled={aiLoading || !isOpen || !aiText.trim()}
             className="w-full py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             {aiLoading ? (
@@ -519,7 +521,7 @@ function TransactionSheetContent({
               <button
                 type="button"
                 onClick={handleDelete}
-                disabled={deleting || submitting}
+                disabled={deleting || submitting || !isOpen}
                 title="Удалить операцию"
                 className="p-3 rounded-xl border border-[#C2410C]/30 bg-[#C2410C]/10 text-[#C2410C] hover:bg-[#C2410C]/15 disabled:opacity-50 transition-colors cursor-pointer"
               >
@@ -533,7 +535,7 @@ function TransactionSheetContent({
 
             <button
               type="submit"
-              disabled={submitting || deleting}
+              disabled={submitting || deleting || !isOpen}
               className="flex-1 py-3 px-4 rounded-xl bg-[#18181B] text-[#FFFFFF] text-sm font-medium hover:bg-[#18181B]/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               {submitting ? (

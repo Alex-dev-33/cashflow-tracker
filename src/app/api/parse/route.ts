@@ -28,8 +28,17 @@ const MODEL_CANDIDATES = [
 
 const MODEL_TIMEOUT_MS = 40000;
 const FALLBACK_DELAY_MS = 1500;
+const TOTAL_BUDGET_MS = 54000;
+const MIN_ATTEMPT_BUDGET_MS = 5000;
 const MAX_TEXT_LENGTH = 500;
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 МБ
+
+const RETRY_PLAN = [
+  { model: MODEL_CANDIDATES[0], delayBeforeMs: 0 },
+  { model: MODEL_CANDIDATES[1], delayBeforeMs: FALLBACK_DELAY_MS },
+  { model: MODEL_CANDIDATES[1], delayBeforeMs: 2500 },
+  { model: MODEL_CANDIDATES[0], delayBeforeMs: 3000 },
+] as const;
 
 const RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -111,12 +120,6 @@ function buildSystemPrompt(currentDate: string): string {
 - Если нет суммы или финансовой операции — верни transactions: [] и пояснение в error.`;
 }
 
-/**
- * Страховка для общих тегов во фразах с несколькими операциями:
- * 1) Если строка начинается или заканчивается явными #тегами — применяем их ко всем операциям.
- * 2) Если в голосовой/текстовой фразе тег есть только у последней (или первой) операции,
- *    а у всех остальных тегов нет, и фраза завершается этим тегом/словом «тег» — распространяем на все операции.
- */
 function applySharedPhraseTags(
   transactions: ParsedTransactionDTO[],
   sourceText: string | null
@@ -128,7 +131,6 @@ function applySharedPhraseTags(
   if (sourceText) {
     const trimmed = sourceText.trim();
 
-    // Хвостовые #теги в конце фразы (например: "Кофе 150 и такси 1500 #поездкаЕКБ")
     const trailingMatch = trimmed.match(
       /(?:^|\s)((?:#[a-zа-яё0-9_-]+(?:\s+|,\s*)?)+)[.!?;]*$/i
     );
@@ -140,7 +142,6 @@ function applySharedPhraseTags(
       }
     }
 
-    // Ведущие #теги в начале фразы (например: "#поездкаЕКБ кофе 150 и такси 1500")
     const leadingMatch = trimmed.match(
       /^((?:#[a-zа-яё0-9_-]+(?:\s+|,\s*)?)+)/i
     );
@@ -153,8 +154,6 @@ function applySharedPhraseTags(
     }
   }
 
-  // Если явных #тегов в краях нет (например, голосовой ввод «... с тегом поездка екб»),
-  // но ИИ положил теги только в последнюю операцию, а остальные пустые — распространяем на всю фразу
   if (sharedTags.length === 0) {
     const lastIdx = transactions.length - 1;
     const onlyLastHasTags =
@@ -292,6 +291,8 @@ function getApiErrorStatus(err: unknown): number | null {
 }
 
 export async function POST(req: NextRequest) {
+  const requestStartedAt = Date.now();
+
   try {
     const isAuthorized = await verifySupabaseAuth(req);
     if (!isAuthorized) {
@@ -389,7 +390,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const callModel = (model: string) =>
+    const callModel = (model: string, timeoutMs: number) =>
       withTimeout(
         ai.models.generateContent({
           model,
@@ -401,22 +402,55 @@ export async function POST(req: NextRequest) {
             temperature: 0.1,
           },
         }),
-        MODEL_TIMEOUT_MS
+        timeoutMs
       );
 
     type GenerateResult = Awaited<ReturnType<typeof callModel>>;
     let response: GenerateResult | null = null;
     let lastError: unknown = null;
+    const notFoundModels = new Set<string>();
 
-    for (let i = 0; i < MODEL_CANDIDATES.length; i++) {
-      const model = MODEL_CANDIDATES[i];
+    for (let i = 0; i < RETRY_PLAN.length; i++) {
+      const step = RETRY_PLAN[i];
+
+      if (notFoundModels.has(step.model)) {
+        continue;
+      }
+
+      if (step.delayBeforeMs > 0) {
+        const remainingBeforeDelay =
+          TOTAL_BUDGET_MS - (Date.now() - requestStartedAt);
+        if (remainingBeforeDelay <= step.delayBeforeMs + MIN_ATTEMPT_BUDGET_MS) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, step.delayBeforeMs));
+      }
+
+      const remainingBudget = TOTAL_BUDGET_MS - (Date.now() - requestStartedAt);
+      if (remainingBudget < MIN_ATTEMPT_BUDGET_MS) {
+        break;
+      }
+
+      const attemptTimeoutMs = Math.min(MODEL_TIMEOUT_MS, remainingBudget);
+      const attemptStartedAt = Date.now();
+
       try {
-        response = await callModel(model);
+        response = await callModel(step.model, attemptTimeoutMs);
         break;
       } catch (err) {
         lastError = err;
         const status = getApiErrorStatus(err);
-        const canFallback =
+        const durationMs = Date.now() - attemptStartedAt;
+
+        console.warn(
+          `[parse] attempt ${i + 1}/${RETRY_PLAN.length} failed: model=${step.model} status=${status ?? 'network'} duration=${durationMs}ms`
+        );
+
+        if (status === 404) {
+          notFoundModels.add(step.model);
+        }
+
+        const canRetry =
           status === 500 ||
           status === 502 ||
           status === 503 ||
@@ -425,12 +459,8 @@ export async function POST(req: NextRequest) {
           status === 404 ||
           isNetworkOrTimeoutError(err);
 
-        if (!canFallback) {
+        if (!canRetry) {
           throw err;
-        }
-
-        if (i < MODEL_CANDIDATES.length - 1) {
-          await new Promise((resolve) => setTimeout(resolve, FALLBACK_DELAY_MS));
         }
       }
     }

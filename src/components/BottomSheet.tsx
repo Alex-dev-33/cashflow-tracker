@@ -53,7 +53,7 @@ export function BottomSheet({
       setMounted(false);
       setDragOffset(0);
       setIsDragging(false);
-    }, 280);
+    }, 320);
 
     return () => {
       cancelAnimationFrame(frame);
@@ -143,7 +143,7 @@ export function BottomSheet({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-end justify-center transition-colors duration-250 ${
+      className={`fixed inset-0 z-50 flex items-end justify-center transition-colors duration-300 ${
         visible ? 'bg-black/40 backdrop-blur-[1.5px]' : 'bg-black/0'
       }`}
       onClick={onClose}

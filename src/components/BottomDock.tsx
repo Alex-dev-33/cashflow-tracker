@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Mic, Square, Keyboard, Loader2, X } from 'lucide-react';
 import type { Transaction } from '@/types/database';
 import {
@@ -28,6 +29,8 @@ interface BottomDockProps {
   onUndoFromToast?: () => void;
 }
 
+type PillMode = 'recording' | 'parsing' | null;
+
 function formatTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
@@ -46,16 +49,95 @@ export function BottomDock({
   onFixFromToast,
   onUndoFromToast,
 }: BottomDockProps) {
-  const levels =
-    audioLevels.length > 0 ? audioLevels : IDLE_AUDIO_LEVELS;
+  const levels = audioLevels.length > 0 ? audioLevels : IDLE_AUDIO_LEVELS;
+
+  const activePillMode: PillMode = isRecording
+    ? 'recording'
+    : isParsingVoice
+      ? 'parsing'
+      : null;
+
+  const [displayedPillMode, setDisplayedPillMode] =
+    useState<PillMode>(activePillMode);
+  const [pillVisible, setPillVisible] = useState(false);
+
+  const shouldShowToast = Boolean(toast) && !isRecording && !isParsingVoice;
+  const [displayedToast, setDisplayedToast] = useState<ToastState | null>(
+    shouldShowToast ? toast : null
+  );
+  const [toastVisible, setToastVisible] = useState(false);
+
+  // Плавное появление и сворачивание плашки записи / распознавания голоса
+  useEffect(() => {
+    if (activePillMode) {
+      let innerFrame = 0;
+      const outerFrame = requestAnimationFrame(() => {
+        setDisplayedPillMode(activePillMode);
+        innerFrame = requestAnimationFrame(() => {
+          setPillVisible(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(outerFrame);
+        cancelAnimationFrame(innerFrame);
+      };
+    }
+
+    const frame = requestAnimationFrame(() => {
+      setPillVisible(false);
+    });
+    const timer = setTimeout(() => {
+      setDisplayedPillMode(null);
+    }, 240);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [activePillMode]);
+
+  // Плавное появление и сворачивание Toast
+  useEffect(() => {
+    if (shouldShowToast && toast) {
+      let innerFrame = 0;
+      const outerFrame = requestAnimationFrame(() => {
+        setDisplayedToast(toast);
+        innerFrame = requestAnimationFrame(() => {
+          setToastVisible(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(outerFrame);
+        cancelAnimationFrame(innerFrame);
+      };
+    }
+
+    const frame = requestAnimationFrame(() => {
+      setToastVisible(false);
+    });
+    const timer = setTimeout(() => {
+      setDisplayedToast(null);
+    }, 240);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [shouldShowToast, toast]);
 
   return (
     <>
       {/* Статус записи с живой аудиоволной / распознавание голоса */}
-      {(isRecording || isParsingVoice) && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40">
+      {displayedPillMode && (
+        <div
+          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-40 transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            pillVisible
+              ? 'opacity-100 translate-y-0 scale-100'
+              : 'opacity-0 translate-y-2 scale-95 pointer-events-none'
+          }`}
+        >
           <div className="bg-[#FFFFFF]/95 backdrop-blur-md border border-[#EAE7DF] text-[#18181B] text-xs font-medium px-4 py-2.5 rounded-full shadow-lg shadow-black/8 flex items-center gap-2.5">
-            {isRecording ? (
+            {displayedPillMode === 'recording' ? (
               <>
                 <div
                   className="flex items-center gap-[3px] h-4"
@@ -94,19 +176,25 @@ export function BottomDock({
         </div>
       )}
 
-      {/* Всплывающая плашка (Toast) на 4 секунды с кнопкой «Поправить» или «Отменить» */}
-      {toast && !isRecording && !isParsingVoice && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-sm">
+      {/* Всплывающая плашка (Toast) на 4 секунды с плавным выездом и сворачиванием */}
+      {displayedToast && (
+        <div
+          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-sm transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            toastVisible
+              ? 'opacity-100 translate-y-0 scale-100'
+              : 'opacity-0 translate-y-2 scale-95 pointer-events-none'
+          }`}
+        >
           <div
             className={`px-4 py-3 rounded-2xl shadow-lg flex items-center justify-between gap-3 text-xs font-medium ${
-              toast.isError
+              displayedToast.isError
                 ? 'bg-[#C2410C] text-[#FFFFFF]'
                 : 'bg-[#18181B] text-[#FFFFFF]'
             }`}
           >
-            <span className="truncate">{toast.message}</span>
+            <span className="truncate">{displayedToast.message}</span>
 
-            {toast.undoAvailable && onUndoFromToast ? (
+            {displayedToast.undoAvailable && onUndoFromToast ? (
               <button
                 type="button"
                 onClick={onUndoFromToast}
@@ -114,7 +202,7 @@ export function BottomDock({
               >
                 Отменить
               </button>
-            ) : toast.editableTx ? (
+            ) : displayedToast.editableTx ? (
               <button
                 type="button"
                 onClick={onFixFromToast}
