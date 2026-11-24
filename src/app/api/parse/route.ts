@@ -119,10 +119,6 @@ async function verifySupabaseAuth(req: NextRequest): Promise<boolean> {
   return !error && Boolean(data.user);
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -305,8 +301,6 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         lastError = err;
         const status = getApiErrorStatus(err);
-        console.warn(`Сбой модели ${model} (status=${status ?? 'network'}):`, err);
-
         const canFallback =
           status === 503 ||
           status === 429 ||
@@ -317,8 +311,8 @@ export async function POST(req: NextRequest) {
           throw err;
         }
 
-        if (i < MODEL_CANDIDATES.length - 1 && (status === 503 || status === 429)) {
-          await sleep(FALLBACK_DELAY_MS);
+        if (i < MODEL_CANDIDATES.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, FALLBACK_DELAY_MS));
         }
       }
     }
