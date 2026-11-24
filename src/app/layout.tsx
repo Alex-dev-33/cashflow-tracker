@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
+import { PrivacyProvider } from '@/context/PrivacyContext';
 import './globals.css';
 
 const inter = Inter({
@@ -43,7 +44,7 @@ export default function RootLayout({
   return (
     <html lang="ru" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="font-sans bg-[#F7F6F2] text-[#18181B] antialiased selection:bg-[#2E6F40]/20">
-        {children}
+        <PrivacyProvider>{children}</PrivacyProvider>
       </body>
     </html>
   );

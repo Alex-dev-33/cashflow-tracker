@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ChevronLeft, ChevronRight, LogOut, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, LogOut, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
   Category,
@@ -33,6 +33,7 @@ import {
   toDateInputValue,
 } from '@/lib/format';
 import { triggerHaptic } from '@/lib/haptics';
+import { usePrivacy } from '@/context/PrivacyContext';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { AppHeader } from '@/components/AppHeader';
 import { AmountText } from '@/components/AmountText';
@@ -42,6 +43,7 @@ import { ObligationsList } from '@/components/ObligationsList';
 import { BottomDock, type ToastState } from '@/components/BottomDock';
 import { TransactionSheet } from '@/components/TransactionSheet';
 import { ObligationSheet } from '@/components/ObligationSheet';
+import { MonthPickerSheet } from '@/components/MonthPickerSheet';
 import {
   RolloverObligationsSheet,
   type RolloverResult,
@@ -96,6 +98,8 @@ async function queryMonthData(month: string) {
 }
 
 export function DashboardShell({ userEmail }: DashboardShellProps) {
+  const { isPrivate, togglePrivacy } = usePrivacy();
+
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
     getCurrentMonthYear()
   );
@@ -103,6 +107,9 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [obligations, setObligations] = useState<Obligation[]>([]);
+  const [storedMonthsWithData, setStoredMonthsWithData] = useState<Set<string>>(
+    () => new Set()
+  );
   const [nextMonthObligationsCount, setNextMonthObligationsCount] = useState<
     number | null
   >(null);
@@ -128,6 +135,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const [obSheetOpen, setObSheetOpen] = useState(false);
   const [editingOb, setEditingOb] = useState<Obligation | null>(null);
   const [rolloverSheetOpen, setRolloverSheetOpen] = useState(false);
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
   const loading = loadedMonth !== selectedMonth;
 
@@ -162,6 +170,62 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     const timer = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Загружаем список всех месяцев, где есть операции или обязательства (для точек в MonthPickerSheet)
+  useEffect(() => {
+    let active = true;
+
+    async function loadMonthsIndex() {
+      const [txDatesRes, obMonthsRes] = await Promise.all([
+        supabase.from('transactions').select('created_at'),
+        supabase.from('obligations').select('month_year'),
+      ]);
+
+      if (!active) return;
+
+      const nextSet = new Set<string>();
+      const txRows =
+        (txDatesRes.data as Array<{ created_at: string }> | null) ?? [];
+      const obRows =
+        (obMonthsRes.data as Array<{ month_year: string }> | null) ?? [];
+
+      for (const row of txRows) {
+        if (row.created_at) {
+          nextSet.add(getMonthYearFromISO(row.created_at));
+        }
+      }
+      for (const row of obRows) {
+        if (row.month_year) {
+          nextSet.add(row.month_year);
+        }
+      }
+
+      setStoredMonthsWithData(nextSet);
+    }
+
+    void loadMonthsIndex();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const monthsWithData = useMemo(() => {
+    const next = new Set(storedMonthsWithData);
+    if (loadedMonth === selectedMonth) {
+      if (transactions.length > 0 || obligations.length > 0) {
+        next.add(selectedMonth);
+      } else {
+        next.delete(selectedMonth);
+      }
+    }
+    return next;
+  }, [
+    storedMonthsWithData,
+    loadedMonth,
+    selectedMonth,
+    transactions.length,
+    obligations.length,
+  ]);
 
   const applyMonthResults = useCallback(
     (
@@ -274,6 +338,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     skippedCount,
     targetLabel,
   }: RolloverResult) => {
+    if (insertedTitles.length > 0) {
+      setStoredMonthsWithData((prev) => {
+        const next = new Set(prev);
+        next.add(nextMonth);
+        return next;
+      });
+    }
+
     await fetchMonthData();
     triggerHaptic('success');
 
@@ -400,6 +472,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           }
 
           const saved = insertedRows as Transaction[];
+
+          setStoredMonthsWithData((prev) => {
+            const next = new Set(prev);
+            for (const row of saved) {
+              next.add(getMonthYearFromISO(row.created_at));
+            }
+            return next;
+          });
 
           if (matchesCurrentMonth) {
             const tempIds = new Set(optimisticItems.map((t) => t.id));
@@ -592,7 +672,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           />
         </div>
 
-        {/* Лёгкий переключатель месяцев */}
+        {/* Переключатель месяцев с открытием шторки по тапу на заголовок */}
         <div className="flex items-center justify-between px-1 mb-3">
           <button
             type="button"
@@ -603,9 +683,15 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             <ChevronLeft className="w-5 h-5" />
           </button>
 
-          <span className="text-[15px] font-semibold tracking-tight text-[#18181B] select-none">
-            {formatMonthYearRu(selectedMonth)}
-          </span>
+          <button
+            type="button"
+            onClick={() => setMonthPickerOpen(true)}
+            aria-label="Выбрать месяц"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[15px] font-semibold tracking-tight text-[#18181B] hover:bg-[#EAE8E1]/70 active:scale-[0.98] transition-all select-none cursor-pointer"
+          >
+            <span>{formatMonthYearRu(selectedMonth)}</span>
+            <ChevronDown className="w-4 h-4 text-[#71717A]" />
+          </button>
 
           <button
             type="button"
@@ -681,8 +767,13 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
               )}
             </div>
 
-            <div
-              className={`text-[36px] leading-none font-semibold mt-2.5 ${
+            <button
+              type="button"
+              onClick={togglePrivacy}
+              aria-pressed={isPrivate}
+              title={isPrivate ? 'Нажмите, чтобы показать суммы' : 'Нажмите, чтобы скрыть суммы'}
+              aria-label={isPrivate ? 'Показать суммы' : 'Скрыть суммы'}
+              className={`block text-left text-[36px] leading-none font-semibold mt-2.5 rounded-xl -mx-1 px-1 py-0.5 active:opacity-80 transition-opacity cursor-pointer ${
                 metrics.safeToSpend < 0 ? 'text-[#FCA5A5]' : 'text-[#FAF9F6]'
               }`}
             >
@@ -691,7 +782,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
                 sign="auto"
                 currencyClassName="opacity-45"
               />
-            </div>
+            </button>
           </section>
 
           {/* Отдельная светлая карточка: Остаток / Доходы / Расходы */}
@@ -805,7 +896,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onFixFromToast={handleFixFromToast}
       />
 
-      {/* Шторки ввода, редактирования и переноса */}
+      {/* Шторки ввода, редактирования, переноса и выбора месяца */}
       <TransactionSheet
         isOpen={txSheetOpen}
         onClose={() => setTxSheetOpen(false)}
@@ -830,6 +921,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         targetMonth={nextMonth}
         obligations={obligations}
         onRolledOver={handleRolledOver}
+      />
+
+      <MonthPickerSheet
+        isOpen={monthPickerOpen}
+        onClose={() => setMonthPickerOpen(false)}
+        selectedMonth={selectedMonth}
+        monthsWithData={monthsWithData}
+        onSelectMonth={(month) => setSelectedMonth(month)}
       />
     </div>
   );

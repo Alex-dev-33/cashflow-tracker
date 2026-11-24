@@ -8,7 +8,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import type { Obligation } from '@/types/database';
-import { formatMonthYearRu } from '@/lib/format';
+import { formatMonthYearRu, getCurrentMonthYear } from '@/lib/format';
 import { getCategoryMeta } from '@/lib/categories';
 import { AmountText } from '@/components/AmountText';
 
@@ -22,6 +22,56 @@ interface ObligationsListProps {
   onEditObligation: (ob: Obligation) => void;
   onPayObligation: (ob: Obligation) => void;
   onOpenRollover: () => void;
+}
+
+interface DueBadge {
+  label: string;
+  className: string;
+}
+
+function getObligationDueBadge(
+  selectedMonth: string,
+  dueDay: number,
+  isPaid: boolean
+): DueBadge | null {
+  if (isPaid || selectedMonth !== getCurrentMonthYear()) {
+    return null;
+  }
+
+  const now = new Date();
+  const daysInMonth = new Date(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    0
+  ).getDate();
+  const effectiveDueDay = Math.min(Math.max(1, dueDay), daysInMonth);
+  const diffDays = effectiveDueDay - now.getDate();
+
+  if (diffDays < 0) {
+    return {
+      label: 'Просрочено',
+      className: 'bg-[#DC2626]/10 text-[#DC2626] font-semibold',
+    };
+  }
+
+  if (diffDays === 0) {
+    return {
+      label: 'Сегодня',
+      className: 'bg-[#D97706]/15 text-[#B45309] font-semibold',
+    };
+  }
+
+  if (diffDays <= 3) {
+    return {
+      label: `Через ${diffDays} дн.`,
+      className: 'bg-[#D97706]/15 text-[#B45309] font-semibold',
+    };
+  }
+
+  return {
+    label: `до ${dueDay}-го`,
+    className: 'bg-[#F4F2EC] text-[#71717A] font-medium',
+  };
 }
 
 export function ObligationsList({
@@ -66,6 +116,11 @@ export function ObligationsList({
               const isPayingThis = payingId === ob.id;
               const meta = getCategoryMeta(ob.category);
               const CategoryIcon = meta.icon;
+              const dueBadge = getObligationDueBadge(
+                selectedMonth,
+                ob.due_day,
+                ob.is_paid
+              );
 
               return (
                 <div
@@ -97,8 +152,16 @@ export function ObligationsList({
                       >
                         {ob.title}
                       </div>
-                      <div className="text-xs text-[#71717A] mt-0.5 flex items-center gap-1.5">
-                        <span className="shrink-0">до {ob.due_day}-го</span>
+                      <div className="text-xs text-[#71717A] mt-0.5 flex items-center gap-1.5 min-w-0">
+                        {dueBadge ? (
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] leading-tight shrink-0 tabular-nums ${dueBadge.className}`}
+                          >
+                            {dueBadge.label}
+                          </span>
+                        ) : (
+                          <span className="shrink-0">до {ob.due_day}-го</span>
+                        )}
                         <span className="text-[#C8C5BC]">·</span>
                         <span className="truncate">{ob.category}</span>
                       </div>

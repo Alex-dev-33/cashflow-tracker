@@ -1,5 +1,7 @@
 'use client';
 
+import { usePrivacy } from '@/context/PrivacyContext';
+
 interface AmountTextProps {
   amount: number;
   sign?: 'auto' | 'plus' | 'minus' | 'none';
@@ -17,6 +19,7 @@ export function AmountText({
   className = '',
   currencyClassName = '',
 }: AmountTextProps) {
+  const { isPrivate } = usePrivacy();
   const safeAmount = Number.isFinite(amount) ? amount : 0;
 
   let prefix = '';
@@ -31,7 +34,12 @@ export function AmountText({
   const formatted = numberFormatter.format(Math.abs(safeAmount));
 
   return (
-    <span className={`tabular-nums tracking-tight ${className}`}>
+    <span
+      aria-label={isPrivate ? 'Сумма скрыта' : undefined}
+      className={`tabular-nums tracking-tight transition-[filter] duration-200 ${
+        isPrivate ? 'blur-[6px] select-none' : 'blur-0'
+      } ${className}`}
+    >
       {prefix}
       {formatted}
       <span
