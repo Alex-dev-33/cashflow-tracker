@@ -8,7 +8,16 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, LogOut, X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type {
   Category,
@@ -18,6 +27,7 @@ import type {
   TransactionType,
 } from '@/types/database';
 import {
+  calculateDailyLimit,
   calculateMonthMetrics,
   formatMonthYearRu,
   formatRub,
@@ -50,6 +60,7 @@ import {
 } from '@/components/RolloverObligationsSheet';
 
 type ActiveTab = 'history' | 'obligations';
+type HeroTone = 'emerald' | 'amber' | 'coral' | 'neutral';
 
 interface DashboardShellProps {
   userEmail: string;
@@ -70,31 +81,127 @@ interface ParseApiResponse {
 }
 
 const emptySubscribe = () => () => {};
+const CARRYOVER_PAGE_SIZE = 1000;
+
+const HERO_TONE_STYLES: Record<
+  HeroTone,
+  {
+    glow: string;
+    pillClass: string;
+    dotClass: string;
+    spentClass: string;
+    barClass: string;
+  }
+> = {
+  emerald: {
+    glow: 'radial-gradient(circle at 100% 0%, rgba(16, 185, 129, 0.20) 0%, rgba(16, 185, 129, 0.05) 38%, rgba(24, 24, 27, 0) 70%)',
+    pillClass:
+      'bg-[#10B981]/15 text-[#6EE7B7] ring-1 ring-inset ring-[#6EE7B7]/15',
+    dotClass: 'bg-[#6EE7B7]',
+    spentClass: 'text-[#FAF9F6]',
+    barClass: 'bg-[#34D399]',
+  },
+  amber: {
+    glow: 'radial-gradient(circle at 100% 0%, rgba(245, 158, 11, 0.22) 0%, rgba(245, 158, 11, 0.05) 38%, rgba(24, 24, 27, 0) 70%)',
+    pillClass:
+      'bg-[#F59E0B]/15 text-[#FCD34D] ring-1 ring-inset ring-[#FCD34D]/15',
+    dotClass: 'bg-[#FCD34D]',
+    spentClass: 'text-[#FCD34D]',
+    barClass: 'bg-[#FBBF24]',
+  },
+  coral: {
+    glow: 'radial-gradient(circle at 100% 0%, rgba(239, 68, 68, 0.22) 0%, rgba(239, 68, 68, 0.05) 38%, rgba(24, 24, 27, 0) 70%)',
+    pillClass:
+      'bg-[#EF4444]/15 text-[#FCA5A5] ring-1 ring-inset ring-[#FCA5A5]/15',
+    dotClass: 'bg-[#FCA5A5]',
+    spentClass: 'text-[#FCA5A5]',
+    barClass: 'bg-[#F87171]',
+  },
+  neutral: {
+    glow: 'radial-gradient(circle at 100% 0%, rgba(255, 255, 255, 0.07) 0%, rgba(24, 24, 27, 0) 65%)',
+    pillClass: 'bg-white/10 text-[#D4D4D8] ring-1 ring-inset ring-white/10',
+    dotClass: 'bg-[#A1A1AA]',
+    spentClass: 'text-[#FAF9F6]',
+    barClass: 'bg-[#A1A1AA]',
+  },
+};
+
+function pluralizeDaysRu(count: number): string {
+  const mod100 = count % 100;
+  const mod10 = count % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'дней';
+  if (mod10 === 1) return 'день';
+  if (mod10 >= 2 && mod10 <= 4) return 'дня';
+  return 'дней';
+}
+
+function pluralizeRemainingVerbRu(count: number): string {
+  const mod100 = count % 100;
+  const mod10 = count % 10;
+  return mod10 === 1 && mod100 !== 11 ? 'Остался' : 'Осталось';
+}
+
+async function fetchCarryoverBalance(
+  beforeISO: string
+): Promise<{ balance: number; error: unknown | null }> {
+  let balance = 0;
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('type, amount')
+      .lt('created_at', beforeISO)
+      .order('id', { ascending: true })
+      .range(from, from + CARRYOVER_PAGE_SIZE - 1);
+
+    if (error) {
+      return { balance: 0, error };
+    }
+
+    const rows =
+      (data as Array<{ type: TransactionType; amount: number }> | null) ?? [];
+
+    for (const row of rows) {
+      const amount = Number(row.amount) || 0;
+      balance += row.type === 'income' ? amount : -amount;
+    }
+
+    if (rows.length < CARRYOVER_PAGE_SIZE) {
+      break;
+    }
+    from += CARRYOVER_PAGE_SIZE;
+  }
+
+  return { balance: Math.round(balance * 100) / 100, error: null };
+}
 
 async function queryMonthData(month: string) {
   const { startISO, endISO } = getMonthBoundsISO(month);
   const targetNextMonth = shiftMonthYear(month, 1);
 
-  const [txResult, obResult, nextObCountResult] = await Promise.all([
-    supabase
-      .from('transactions')
-      .select('*')
-      .gte('created_at', startISO)
-      .lt('created_at', endISO)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('obligations')
-      .select('*')
-      .eq('month_year', month)
-      .order('is_paid', { ascending: true })
-      .order('due_day', { ascending: true }),
-    supabase
-      .from('obligations')
-      .select('id', { count: 'exact', head: true })
-      .eq('month_year', targetNextMonth),
-  ]);
+  const [txResult, obResult, nextObCountResult, carryoverResult] =
+    await Promise.all([
+      supabase
+        .from('transactions')
+        .select('*')
+        .gte('created_at', startISO)
+        .lt('created_at', endISO)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('obligations')
+        .select('*')
+        .eq('month_year', month)
+        .order('is_paid', { ascending: true })
+        .order('due_day', { ascending: true }),
+      supabase
+        .from('obligations')
+        .select('id', { count: 'exact', head: true })
+        .eq('month_year', targetNextMonth),
+      fetchCarryoverBalance(startISO),
+    ]);
 
-  return { txResult, obResult, nextObCountResult };
+  return { txResult, obResult, nextObCountResult, carryoverResult };
 }
 
 export function DashboardShell({ userEmail }: DashboardShellProps) {
@@ -107,6 +214,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [obligations, setObligations] = useState<Obligation[]>([]);
+  const [carryoverBalance, setCarryoverBalance] = useState<number>(0);
   const [storedMonthsWithData, setStoredMonthsWithData] = useState<Set<string>>(
     () => new Set()
   );
@@ -232,7 +340,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
       month: string,
       results: Awaited<ReturnType<typeof queryMonthData>>
     ) => {
-      const { txResult, obResult, nextObCountResult } = results;
+      const { txResult, obResult, nextObCountResult, carryoverResult } = results;
 
       if (txResult.error) {
         console.error('Ошибка загрузки transactions:', txResult.error);
@@ -256,6 +364,16 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         setNextMonthObligationsCount(null);
       } else {
         setNextMonthObligationsCount(nextObCountResult.count ?? 0);
+      }
+
+      if (carryoverResult.error) {
+        console.error(
+          'Ошибка расчёта переходящего остатка:',
+          carryoverResult.error
+        );
+        setCarryoverBalance(0);
+      } else {
+        setCarryoverBalance(carryoverResult.balance);
       }
 
       setLoadedMonth(month);
@@ -297,14 +415,70 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   }, [isHydrated, dismissedMonths, selectedMonth]);
 
   const metrics = useMemo(
-    () => calculateMonthMetrics(transactions, obligations),
-    [transactions, obligations]
+    () => calculateMonthMetrics(transactions, obligations, carryoverBalance),
+    [transactions, obligations, carryoverBalance]
   );
+
+  const dailyLimit = useMemo(() => {
+    if (loading) return null;
+    return calculateDailyLimit(selectedMonth, transactions, metrics.safeToSpend);
+  }, [loading, selectedMonth, transactions, metrics.safeToSpend]);
+
+  const heroTone: HeroTone = useMemo(() => {
+    if (dailyLimit?.mode === 'today') {
+      if (
+        dailyLimit.overspentToday > 0 ||
+        dailyLimit.isExhausted ||
+        metrics.safeToSpend < 0
+      ) {
+        return 'coral';
+      }
+      if (
+        dailyLimit.dailyBudget > 0 &&
+        dailyLimit.todayDiscretionaryExpenses / dailyLimit.dailyBudget >= 0.8
+      ) {
+        return 'amber';
+      }
+      return 'emerald';
+    }
+    return metrics.safeToSpend < 0 ? 'coral' : 'neutral';
+  }, [dailyLimit, metrics.safeToSpend]);
+
+  const heroVisual = HERO_TONE_STYLES[heroTone];
+
+  const dailyProgressPct = useMemo(() => {
+    if (!dailyLimit || dailyLimit.mode !== 'today') return 0;
+    if (dailyLimit.overspentToday > 0 || dailyLimit.isExhausted) return 100;
+    if (dailyLimit.dailyBudget <= 0) return 0;
+    return Math.min(
+      100,
+      Math.round(
+        (dailyLimit.todayDiscretionaryExpenses / dailyLimit.dailyBudget) * 100
+      )
+    );
+  }, [dailyLimit]);
 
   const unpaidCount = useMemo(
     () => obligations.filter((o) => !o.is_paid).length,
     [obligations]
   );
+
+  const overdueCount = useMemo(() => {
+    if (selectedMonth !== getCurrentMonthYear()) return 0;
+    const now = new Date();
+    const daysInMonth = new Date(
+      now.getFullYear(),
+      now.getMonth() + 1,
+      0
+    ).getDate();
+    const today = now.getDate();
+
+    return obligations.filter((ob) => {
+      if (ob.is_paid) return false;
+      const effectiveDueDay = Math.min(Math.max(1, ob.due_day), daysInMonth);
+      return effectiveDueDay < today;
+    }).length;
+  }, [obligations, selectedMonth]);
 
   const totalObligationsAmount = useMemo(
     () =>
@@ -650,11 +824,37 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     await supabase.auth.signOut();
   };
 
+  // Подпись для вкладки «Обязательства» — однозначно отвечает, что предстоит оплатить
+  const obligationsTabStatus = useMemo(() => {
+    if (loading) {
+      return { label: 'Предстоящие', className: 'text-[#71717A]' };
+    }
+    if (overdueCount > 0) {
+      return {
+        label: `Просрочено · ${overdueCount}`,
+        className: 'text-[#DC2626] font-semibold',
+      };
+    }
+    if (unpaidCount > 0) {
+      return {
+        label: `К оплате · ${unpaidCount}`,
+        className: 'text-[#C2410C] font-semibold',
+      };
+    }
+    if (obligations.length > 0) {
+      return {
+        label: 'Все оплачены',
+        className: 'text-[#2E6F40] font-medium',
+      };
+    }
+    return { label: 'Предстоящие', className: 'text-[#71717A]' };
+  }, [loading, overdueCount, unpaidCount, obligations.length]);
+
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-[#18181B]">
       <div className="max-w-md mx-auto min-h-screen flex flex-col px-4 pt-3 pb-28">
         {/* Единая шапка с сегментированным переключателем */}
-        <div className="mb-4">
+        <div className="mb-3.5">
           <AppHeader
             analyticsHref={`/analytics?month=${selectedMonth}`}
             rightSlot={
@@ -678,7 +878,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             type="button"
             onClick={() => setSelectedMonth((m) => shiftMonthYear(m, -1))}
             aria-label="Предыдущий месяц"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[#71717A] hover:bg-[#EAE8E1] hover:text-[#18181B] active:scale-95 transition-all cursor-pointer"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-[#71717A] hover:bg-[#EAE8E1] hover:text-[#18181B] active:scale-95 transition-all cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -697,7 +897,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             type="button"
             onClick={() => setSelectedMonth((m) => shiftMonthYear(m, 1))}
             aria-label="Следующий месяц"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[#71717A] hover:bg-[#EAE8E1] hover:text-[#18181B] active:scale-95 transition-all cursor-pointer"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-[#71717A] hover:bg-[#EAE8E1] hover:text-[#18181B] active:scale-95 transition-all cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -705,7 +905,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
 
         {/* Умная плашка переноса обязательств в конце месяца */}
         {showRolloverBanner && (
-          <div className="bg-[#FFFFFF] border border-[#E6E4DD] rounded-2xl p-3.5 mb-3 shadow-xs flex items-start justify-between gap-3">
+          <div className="bg-[#FFFFFF] border border-[#E6E3DA] rounded-2xl p-3.5 mb-3 flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-2">
               <p className="text-xs leading-relaxed text-[#18181B]">
                 <span className="font-semibold">Конец месяца:</span> перенести
@@ -742,115 +942,299 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           </div>
         )}
 
-        {/* Главная графитовая карточка капитала + отдельная сводка */}
-        <div className="space-y-2.5 mb-5">
-          <section className="relative overflow-hidden bg-gradient-to-br from-[#232327] via-[#18181B] to-[#131316] text-[#FAF9F6] rounded-3xl px-5 py-5 shadow-lg shadow-black/10 border border-white/[0.06]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A1A1AA]">
-                Свободно
-              </span>
+        {/* Главная графитовая карточка капитала + 3 раздельные плашки сводки */}
+        <div className="space-y-2.5 mb-4">
+          <section className="relative overflow-hidden bg-gradient-to-br from-[#232327] via-[#18181B] to-[#131316] text-[#FAF9F6] rounded-3xl px-5 pt-4 pb-4 shadow-sm shadow-black/10 border border-white/[0.06]">
+            {/* Мягкое адаптивное свечение в правом верхнем углу */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+              style={{ backgroundImage: heroVisual.glow }}
+            />
 
-              {metrics.unpaidObligations > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('obligations')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#C2410C]/20 border border-[#FB923C]/20 text-[11px] font-medium text-[#FDBA74] hover:bg-[#C2410C]/30 transition-colors cursor-pointer"
-                >
-                  <span>К оплате</span>
-                  <AmountText
-                    amount={metrics.unpaidObligations}
-                    sign="none"
-                    className="font-semibold"
-                    currencyClassName="opacity-70"
-                  />
-                </button>
+            <div className="relative">
+              {/* Верхняя строка: ясный заголовок + адаптивная капсула статуса дня */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.07em] text-[#A1A1AA]">
+                  Свободно до конца месяца
+                </span>
+
+                {dailyLimit?.mode === 'today' && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${heroVisual.pillClass}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${heroVisual.dotClass}`}
+                    />
+                    {dailyLimit.overspentToday > 0 ? (
+                      <span className="inline-flex items-baseline gap-1">
+                        <span>Перерасход</span>
+                        <AmountText
+                          amount={dailyLimit.overspentToday}
+                          sign="none"
+                          className="font-semibold"
+                          currencyClassName="opacity-70"
+                        />
+                      </span>
+                    ) : dailyLimit.isExhausted ? (
+                      <span>Лимит исчерпан</span>
+                    ) : dailyLimit.todayDiscretionaryExpenses === 0 ? (
+                      <span>В лимите</span>
+                    ) : (
+                      <span className="inline-flex items-baseline gap-1">
+                        <span>Осталось</span>
+                        <AmountText
+                          amount={dailyLimit.leftToday}
+                          sign="none"
+                          className="font-semibold"
+                          currencyClassName="opacity-70"
+                        />
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {/* Главная сумма (тап переключает приватный режим) */}
+              <button
+                type="button"
+                onClick={togglePrivacy}
+                aria-pressed={isPrivate}
+                title={
+                  isPrivate
+                    ? 'Нажмите, чтобы показать суммы'
+                    : 'Нажмите, чтобы скрыть суммы'
+                }
+                aria-label={isPrivate ? 'Показать суммы' : 'Скрыть суммы'}
+                className={`block text-left text-[36px] leading-none font-semibold mt-2 rounded-xl -mx-1 px-1 py-0.5 active:opacity-80 transition-opacity cursor-pointer ${
+                  metrics.safeToSpend < 0 ? 'text-[#FCA5A5]' : 'text-[#FAF9F6]'
+                }`}
+              >
+                <AmountText
+                  amount={metrics.safeToSpend}
+                  sign="auto"
+                  currencyClassName="opacity-45"
+                />
+              </button>
+
+              {/* Смысловая расшифровка: ритм месяца и формула разницы с Балансом */}
+              <div className="mt-1.5 space-y-1">
+                {dailyLimit?.mode === 'today' && (
+                  <p className="text-xs text-[#A1A1AA]">
+                    {pluralizeRemainingVerbRu(dailyLimit.remainingDaysInclusive)}{' '}
+                    <span className="tabular-nums font-medium text-[#D4D4D8]">
+                      {dailyLimit.remainingDaysInclusive}{' '}
+                      {pluralizeDaysRu(dailyLimit.remainingDaysInclusive)}
+                    </span>
+                    <span className="mx-1.5 opacity-45">·</span>
+                    <AmountText
+                      amount={dailyLimit.dailyBudget}
+                      sign="none"
+                      className="font-medium text-[#D4D4D8]"
+                      currencyClassName="opacity-55"
+                    />{' '}
+                    в день
+                  </p>
+                )}
+
+                {!loading && metrics.unpaidObligations > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('obligations')}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#A1A1AA] hover:text-[#FAF9F6] transition-colors cursor-pointer"
+                  >
+                    <span>
+                      Баланс{' '}
+                      <AmountText
+                        amount={metrics.balance}
+                        sign="auto"
+                        className="text-[#D4D4D8] font-medium"
+                        currencyClassName="opacity-55"
+                      />{' '}
+                      −{' '}
+                      <AmountText
+                        amount={metrics.unpaidObligations}
+                        sign="none"
+                        className="text-[#FDBA74] font-medium"
+                        currencyClassName="opacity-70"
+                      />{' '}
+                      обязательства
+                    </span>
+                    <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
+                  </button>
+                )}
+              </div>
+
+              {/* Компактный нижний блок без лишней вложенной рамки */}
+              {dailyLimit && (
+                <div className="mt-3.5 pt-3 border-t border-white/[0.08]">
+                  {dailyLimit.mode === 'today' ? (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2 text-xs">
+                        <span className="text-[#A1A1AA]">Сегодня</span>
+                        <div className="shrink-0 flex items-baseline gap-1 tabular-nums">
+                          <AmountText
+                            amount={dailyLimit.todayDiscretionaryExpenses}
+                            sign="none"
+                            className={`font-semibold ${heroVisual.spentClass}`}
+                            currencyClassName="opacity-55"
+                          />
+                          <span className="text-[#71717A]">/</span>
+                          <AmountText
+                            amount={dailyLimit.dailyBudget}
+                            sign="none"
+                            className="font-medium text-[#A1A1AA]"
+                            currencyClassName="opacity-50"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-2 h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${heroVisual.barClass}`}
+                          style={{ width: `${dailyProgressPct}%` }}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <span className="text-[#A1A1AA]">Средний расход</span>
+                      <span className="text-[#A1A1AA] shrink-0">
+                        <AmountText
+                          amount={dailyLimit.averageDailyExpense}
+                          sign="none"
+                          className="font-semibold text-[#FAF9F6]"
+                          currencyClassName="opacity-55"
+                        />{' '}
+                        / день
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={togglePrivacy}
-              aria-pressed={isPrivate}
-              title={isPrivate ? 'Нажмите, чтобы показать суммы' : 'Нажмите, чтобы скрыть суммы'}
-              aria-label={isPrivate ? 'Показать суммы' : 'Скрыть суммы'}
-              className={`block text-left text-[36px] leading-none font-semibold mt-2.5 rounded-xl -mx-1 px-1 py-0.5 active:opacity-80 transition-opacity cursor-pointer ${
-                metrics.safeToSpend < 0 ? 'text-[#FCA5A5]' : 'text-[#FAF9F6]'
-              }`}
-            >
-              <AmountText
-                amount={metrics.safeToSpend}
-                sign="auto"
-                currencyClassName="opacity-45"
-              />
-            </button>
           </section>
 
-          {/* Отдельная светлая карточка: Остаток / Доходы / Расходы */}
-          <section className="grid grid-cols-3 divide-x divide-[#F2EFE8] bg-[#FFFFFF] border border-[#EAE7DF] rounded-2xl py-3.5 shadow-xs">
-            <div className="px-2.5 sm:px-3 min-w-0">
-              <span className="block text-[12px] text-[#71717A] mb-1">
-                Остаток
-              </span>
+          {/* Три карточки показателей с разным визуальным весом (уровень радиуса 16px, без теней) */}
+          <section className="grid grid-cols-3 gap-2">
+            {/* Баланс — нейтральная опорная карточка */}
+            <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl px-2.5 sm:px-3 py-3 min-w-0 flex flex-col justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-5 h-5 rounded-md bg-[#F4F2EC] text-[#57534E] flex items-center justify-center shrink-0">
+                  <Wallet className="w-3 h-3" />
+                </span>
+                <span className="text-[11px] font-medium text-[#71717A] truncate">
+                  Баланс
+                </span>
+              </div>
               <AmountText
                 amount={metrics.balance}
                 sign="auto"
-                className="text-[15px] sm:text-[16px] font-semibold text-[#18181B] block truncate"
+                className={`text-[14px] sm:text-[15px] font-semibold block truncate ${
+                  metrics.balance < 0 ? 'text-[#DC2626]' : 'text-[#18181B]'
+                }`}
               />
             </div>
 
-            <div className="px-2.5 sm:px-3 min-w-0">
-              <span className="block text-[12px] text-[#71717A] mb-1">
-                Доходы
-              </span>
+            {/* Доходы — деликатный зелёный акцент */}
+            <div className="relative overflow-hidden bg-[#FFFFFF] border border-[#DCEADF] rounded-2xl px-2.5 sm:px-3 py-3 min-w-0 flex flex-col justify-between gap-2">
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-[2px] bg-[#2E6F40]/45"
+              />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-5 h-5 rounded-md bg-[#E7F0E9] text-[#2E6F40] flex items-center justify-center shrink-0">
+                  <ArrowDownLeft className="w-3 h-3" />
+                </span>
+                <span className="text-[11px] font-medium text-[#526557] truncate">
+                  Доходы
+                </span>
+              </div>
               <AmountText
                 amount={metrics.income}
                 sign={metrics.income > 0 ? 'plus' : 'none'}
-                className="text-[15px] sm:text-[16px] font-semibold text-[#2E6F40] block truncate"
+                className="text-[14px] sm:text-[15px] font-semibold text-[#2E6F40] block truncate"
               />
             </div>
 
-            <div className="px-2.5 sm:px-3 min-w-0">
-              <span className="block text-[12px] text-[#71717A] mb-1">
-                Расходы
-              </span>
+            {/* Расходы — деликатный терракотовый акцент */}
+            <div className="relative overflow-hidden bg-[#FFFFFF] border border-[#EFE0D7] rounded-2xl px-2.5 sm:px-3 py-3 min-w-0 flex flex-col justify-between gap-2">
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-[2px] bg-[#C2410C]/45"
+              />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-5 h-5 rounded-md bg-[#F7EBE3] text-[#C2410C] flex items-center justify-center shrink-0">
+                  <ArrowUpRight className="w-3 h-3" />
+                </span>
+                <span className="text-[11px] font-medium text-[#7A5445] truncate">
+                  Расходы
+                </span>
+              </div>
               <AmountText
                 amount={metrics.expense}
                 sign={metrics.expense > 0 ? 'minus' : 'none'}
-                className="text-[15px] sm:text-[16px] font-semibold text-[#C2410C] block truncate"
+                className="text-[14px] sm:text-[15px] font-semibold text-[#C2410C] block truncate"
               />
             </div>
           </section>
+
+          {/* Прозрачная строка переходящего остатка (показывается только при ненулевом хвосте) */}
+          {!loading && metrics.carryover !== 0 && (
+            <div className="px-3.5 py-2 rounded-xl bg-[#EFECE4]/70 border border-[#E6E3DA] flex items-center justify-between gap-2 text-[11px] text-[#71717A]">
+              <span>Перенесено с прошлых месяцев</span>
+              <AmountText
+                amount={metrics.carryover}
+                sign={metrics.carryover > 0 ? 'plus' : 'auto'}
+                className={`font-semibold ${
+                  metrics.carryover > 0 ? 'text-[#2E6F40]' : 'text-[#DC2626]'
+                }`}
+              />
+            </div>
+          )}
         </div>
 
-        {/* Переключатель вкладок */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE8E1] rounded-2xl mb-4">
+        {/* Переключатель: прошлое (История) vs предстоящее (Обязательства) */}
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#EAE8E1] rounded-2xl mb-4">
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`py-2 px-3 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+            className={`py-2 px-3 rounded-xl text-left transition-colors cursor-pointer ${
               activeTab === 'history'
-                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
+                ? 'bg-[#FFFFFF] text-[#18181B]'
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
-            История
+            <span className="block text-[13px] font-semibold leading-tight">
+              История
+            </span>
+            <span className="block text-[11px] text-[#71717A] mt-0.5 tabular-nums truncate">
+              {loading
+                ? 'Уже учтено'
+                : transactions.length > 0
+                  ? `Операций · ${transactions.length}`
+                  : 'Пока пусто'}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('obligations')}
-            className={`py-2 px-3 rounded-xl text-sm font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`py-2 px-3 rounded-xl text-left transition-colors cursor-pointer ${
               activeTab === 'obligations'
-                ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
+                ? 'bg-[#FFFFFF] text-[#18181B]'
                 : 'text-[#71717A] hover:text-[#18181B]'
             }`}
           >
-            <span>Обязательства</span>
-            {unpaidCount > 0 && (
-              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-[11px] tabular-nums font-semibold bg-[#C2410C]/15 text-[#C2410C]">
-                {unpaidCount}
-              </span>
-            )}
+            <span className="block text-[13px] font-semibold leading-tight">
+              Обязательства
+            </span>
+            <span
+              className={`block text-[11px] mt-0.5 tabular-nums truncate ${obligationsTabStatus.className}`}
+            >
+              {obligationsTabStatus.label}
+            </span>
           </button>
         </div>
 

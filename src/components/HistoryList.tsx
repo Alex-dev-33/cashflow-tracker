@@ -242,9 +242,9 @@ export function HistoryList({
 
   if (transactions.length === 0) {
     return (
-      <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl p-8 text-center shadow-xs">
-        <div className="w-12 h-12 rounded-2xl bg-[#F4F2EC] flex items-center justify-center mx-auto mb-3">
-          <ReceiptText className="w-6 h-6 text-[#71717A]/70" />
+      <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl p-8 text-center">
+        <div className="w-11 h-11 rounded-xl bg-[#F4F2EC] flex items-center justify-center mx-auto mb-3">
+          <ReceiptText className="w-5 h-5 text-[#71717A]/70" />
         </div>
         <p className="text-sm font-semibold text-[#18181B]">Операций пока нет</p>
         <p className="text-xs text-[#71717A] mt-1 leading-relaxed">
@@ -258,7 +258,7 @@ export function HistoryList({
   return (
     <>
       <div className="space-y-3.5">
-        {/* Панель поиска и кнопка «Фильтры» */}
+        {/* Панель поиска и кнопка «Фильтры» (уровень радиуса 12px) */}
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -268,14 +268,14 @@ export function HistoryList({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Поиск операций..."
               aria-label="Поиск операций"
-              className="w-full pl-9 pr-9 py-2.5 bg-[#FFFFFF] border border-[#EAE7DF] rounded-2xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] transition-colors shadow-xs"
+              className="w-full pl-9 pr-9 py-2.5 bg-[#FFFFFF] border border-[#E8E5DC] rounded-xl text-sm text-[#18181B] placeholder:text-[#71717A]/60 focus:outline-none focus:border-[#18181B] transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Очистить поиск"
-                className="p-1 rounded-full text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] absolute right-2.5 top-1/2 -translate-y-1/2 transition-colors cursor-pointer"
+                className="p-1 rounded-lg text-[#71717A] hover:bg-[#F7F6F2] hover:text-[#18181B] absolute right-2 top-1/2 -translate-y-1/2 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -285,10 +285,10 @@ export function HistoryList({
           <button
             type="button"
             onClick={openFilterSheet}
-            className={`shrink-0 h-[42px] px-3.5 rounded-2xl border text-xs font-medium transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer ${
+            className={`shrink-0 h-[42px] px-3.5 rounded-xl border text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
               activeFiltersCount > 0
                 ? 'bg-[#18181B] border-[#18181B] text-[#FFFFFF]'
-                : 'bg-[#FFFFFF] border-[#EAE7DF] text-[#18181B] hover:bg-[#F7F6F2]'
+                : 'bg-[#FFFFFF] border-[#E8E5DC] text-[#18181B] hover:bg-[#FAF9F5]'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -303,7 +303,7 @@ export function HistoryList({
 
         {/* Живой счётчик выборки */}
         {hasActiveSearchOrFilter && (
-          <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs shadow-xs">
+          <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
             <div className="min-w-0 truncate text-[#71717A]">
               <span>Найдено: </span>
               <span className="tabular-nums font-semibold text-[#18181B]">
@@ -336,7 +336,7 @@ export function HistoryList({
 
         {/* Список отфильтрованных операций */}
         {groupedTransactions.length === 0 ? (
-          <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl p-8 text-center shadow-xs">
+          <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl p-8 text-center">
             <Search className="w-7 h-7 text-[#71717A]/50 mx-auto mb-2" />
             <p className="text-sm font-semibold text-[#18181B]">
               Ничего не найдено
@@ -356,11 +356,11 @@ export function HistoryList({
           <div className="space-y-4">
             {groupedTransactions.map(([dayKey, dayTransactions]) => (
               <div key={dayKey}>
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#71717A] px-1.5 mb-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#71717A] px-1 mb-2">
                   {formatDayHeader(dayKey)}
                 </h3>
 
-                <div className="bg-[#FFFFFF] border border-[#EAE7DF] rounded-3xl divide-y divide-[#F2EFE8] overflow-hidden shadow-xs">
+                <div className="bg-[#FFFFFF] border border-[#E8E5DC] rounded-2xl divide-y divide-[#F2EFE8] overflow-hidden">
                   {dayTransactions.map((tx) => {
                     const isIncome = tx.type === 'income';
                     const meta = getCategoryMeta(tx.category);
@@ -376,9 +376,9 @@ export function HistoryList({
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <span
-                            className={`w-10 h-10 rounded-2xl shrink-0 flex items-center justify-center ${meta.bgClass} ${meta.textClass}`}
+                            className={`w-9 h-9 rounded-xl shrink-0 flex items-center justify-center ${meta.bgClass} ${meta.textClass}`}
                           >
-                            <CategoryIcon className="w-[18px] h-[18px]" />
+                            <CategoryIcon className="w-[17px] h-[17px]" />
                           </span>
 
                           <div className="min-w-0">
@@ -454,7 +454,7 @@ export function HistoryList({
                 onClick={() => handleDraftTypeChange(option.value)}
                 className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
                   draftType === option.value
-                    ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs border border-[#E6E4DD]'
+                    ? 'bg-[#FFFFFF] text-[#18181B] border border-[#E6E4DD]'
                     : 'text-[#71717A] hover:text-[#18181B]'
                 }`}
               >
@@ -555,7 +555,7 @@ export function HistoryList({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-7 h-7 rounded-xl shrink-0 flex items-center justify-center ${meta.bgClass} ${meta.textClass}`}
+                        className={`w-7 h-7 rounded-lg shrink-0 flex items-center justify-center ${meta.bgClass} ${meta.textClass}`}
                       >
                         <CategoryIcon className="w-3.5 h-3.5" />
                       </span>

@@ -23,13 +23,13 @@ export function AppHeader({
     <header className="flex items-center justify-between gap-3 pt-1">
       <nav
         aria-label="Основные разделы"
-        className="inline-flex items-center p-1 rounded-2xl bg-[#EAE8E1]/90 border border-[#E2DFD6]/80"
+        className="inline-flex items-center p-1 rounded-xl bg-[#EAE8E1]/90 border border-[#E2DFD6]/80"
       >
         <Link
           href="/"
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+          className={`px-3.5 py-1.5 rounded-[9px] text-xs font-semibold transition-colors ${
             !isAnalytics
-              ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
+              ? 'bg-[#FFFFFF] text-[#18181B]'
               : 'text-[#71717A] hover:text-[#18181B]'
           }`}
         >
@@ -37,9 +37,9 @@ export function AppHeader({
         </Link>
         <Link
           href={analyticsHref}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+          className={`px-3.5 py-1.5 rounded-[9px] text-xs font-semibold transition-colors ${
             isAnalytics
-              ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
+              ? 'bg-[#FFFFFF] text-[#18181B]'
               : 'text-[#71717A] hover:text-[#18181B]'
           }`}
         >
