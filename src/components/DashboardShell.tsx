@@ -14,8 +14,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  LogOut,
   RefreshCw,
+  Settings,
   Wallet,
   X,
 } from 'lucide-react';
@@ -69,6 +69,7 @@ import {
   type GoalTransferRequest,
 } from '@/components/GoalTransferSheet';
 import { MonthPickerSheet } from '@/components/MonthPickerSheet';
+import { AccountSheet } from '@/components/AccountSheet';
 import {
   RolloverObligationsSheet,
   type RolloverResult,
@@ -317,6 +318,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     useState<GoalTransferRequest | null>(null);
   const [rolloverSheetOpen, setRolloverSheetOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
 
   const loading = loadedMonth !== selectedMonth;
 
@@ -326,7 +328,8 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     goalSheetOpen ||
     transferSheetOpen ||
     rolloverSheetOpen ||
-    monthPickerOpen;
+    monthPickerOpen ||
+    accountSheetOpen;
 
   const nextMonth = useMemo(
     () => shiftMonthYear(selectedMonth, 1),
@@ -569,6 +572,22 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
     applyMonthResults(selectedMonth, results);
     setStoredMonthsWithData(nextMonths);
   }, [selectedMonth, flushPendingDelete, fetchMonthsIndex, applyMonthResults]);
+
+  const handleDataCleared = useCallback(async () => {
+    if (pendingDeleteRef.current) {
+      clearTimeout(pendingDeleteRef.current.timer);
+      pendingDeleteRef.current = null;
+    }
+
+    setTransactions([]);
+    setObligations([]);
+    setCarryoverBalance(0);
+    setNextMonthObligationsCount(0);
+    setStoredMonthsWithData(new Set());
+
+    await fetchMonthData();
+    showToast('История и обязательства очищены');
+  }, [fetchMonthData, showToast]);
 
   const rolloverDismissed = useMemo(() => {
     if (!isHydrated) return true;
@@ -1303,13 +1322,12 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
             rightSlot={
               <button
                 type="button"
-                onClick={handleSignOut}
-                title={`Выйти (${userEmail})`}
-                aria-label={`Выйти (${userEmail})`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#71717A] hover:bg-[#EAE8E1]/80 hover:text-[#18181B] transition-colors cursor-pointer"
+                onClick={() => setAccountSheetOpen(true)}
+                title={`Настройки аккаунта (${userEmail})`}
+                aria-label={`Настройки аккаунта (${userEmail})`}
+                className="p-2 rounded-xl text-[#71717A] hover:bg-[#EAE8E1]/80 hover:text-[#18181B] transition-colors cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">Выйти</span>
+                <Settings className="w-4 h-4" />
               </button>
             }
           />
@@ -1733,7 +1751,7 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         onUndoFromToast={handleUndoDelete}
       />
 
-      {/* Шторки ввода, редактирования, целей, переноса и выбора месяца */}
+      {/* Шторки ввода, редактирования, целей, переноса, выбора месяца и аккаунта */}
       <TransactionSheet
         isOpen={txSheetOpen}
         onClose={() => setTxSheetOpen(false)}
@@ -1782,6 +1800,14 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
         selectedMonth={selectedMonth}
         monthsWithData={monthsWithData}
         onSelectMonth={(month) => setSelectedMonth(month)}
+      />
+
+      <AccountSheet
+        isOpen={accountSheetOpen}
+        onClose={() => setAccountSheetOpen(false)}
+        userEmail={userEmail}
+        onSignOut={handleSignOut}
+        onDataCleared={handleDataCleared}
       />
     </div>
   );
