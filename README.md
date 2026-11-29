@@ -62,7 +62,7 @@ $$\text{Свободно} = \text{Переходящий остаток} + \text
 Клонируйте репозиторий и установите зависимости:
 
 ```bash
-git clone [https://github.com/Alex-dev-33/cashflow-tracker.git](https://github.com/Alex-dev-33/cashflow-tracker.git)
+git clone [https://github.com/Alex-dev-33/cashflow-tracker.git]
 cd cashflow-tracker
 npm install
 ```
