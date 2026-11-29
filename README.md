@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Cashflow Tracker
 
-## Getting Started
+**Mobile-first PWA для учёта личных финансов, контроля регулярных обязательств и планирования бюджета.**
 
-First, run the development server:
+Главная задача продукта — отвечать не на вопрос *«сколько денег сейчас на карте»*, а на вопрос ***«сколько я реально могу потратить сегодня и до конца месяца, не залезая в деньги на аренду, кредиты и накопления»***.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+🔗 **[Открыть Live Demo](https://cashflow-tracker-psi.vercel.app/)** — на экране входа нажмите **«Войти в демо-аккаунт»** (регистрация не требуется).
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Интерфейс
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/dashboard.png" width="260" alt="Главный экран" /></td>
+    <td align="center"><img src="docs/screenshots/analytics.png" width="260" alt="Аналитика 2.0" /></td>
+    <td align="center"><img src="docs/screenshots/goals.png" width="260" alt="Цели и копилки" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Главный экран и дневной лимит</sub></td>
+    <td align="center"><sub>Аналитика 2.0 и Burn Rate</sub></td>
+    <td align="center"><sub>Цели-копилки</sub></td>
+  </tr>
+</table>
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Продуктовые решения и функциональность
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 1. Финансовая модель «Свободно до конца месяца»
+Вместо простого баланса приложение считает реальный доступный остаток:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+$$\text{Свободно} = \text{Переходящий остаток} + \text{Доходы} - \text{Расходы} - \text{Неоплаченные обязательства} - \text{Резерв в целях}$$
 
-## Deploy on Vercel
+* **Адаптивный дневной лимит** фиксируется на утро дня и распределяет свободный остаток на оставшиеся дни месяца. Оплата регулярного обязательства (например, аренды) не ломает дневной лимит свободных трат.
+* **Цели-копилки** резервируют деньги из «Свободно», но не считаются расходом и не искажают аналитику.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### 2. Мультимодальный AI-ввод (голос + свободный текст)
+* Распознаёт несколько операций из одной фразы (`«Такси 1450 и кофе 350 #поездка»`), разговорные сокращения сумм, относительные даты (`вчера`, `позавчера`) и общие `#теги`.
+* Строгий JSON-вывод по схеме (Structured Outputs), фиксированный словарь из 10 категорий, оптимистичное обновление интерфейса и фолбэк-цепочка с ретраями при сбоях внешнего API.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### 3. Аналитика 2.0
+* Сравнение выбранного месяца с предыдущим (или произвольным периодом).
+* Кумулятивный график темпа трат (**Burn Rate**) на кастомном SVG с интерактивным touch-скраббингом по дням.
+* Разбивка на обязательные и свободные расходы, динамика категорий и фильтр по `#тегам`.
+
+### 4. Mobile-first UX и надёжность данных
+* Свайп влево по транзакции («Повторить» на сегодня / «Удалить» с отменой за 4 секунды в Toast), pull-to-refresh, приватный режим (размытие сумм по тапу), автоперенос обязательств на следующий месяц в конце периода.
+* Изоляция данных пользователей на уровне БД (**Supabase RLS**) и PostgreSQL-триггер, возвращающий статус обязательства при удалении связанной транзакции.
+
+---
+
+## Стек
+
+* **Frontend:** Next.js (App Router), React, TypeScript, Tailwind CSS
+* **Backend & DB:** Next.js Route Handlers, Supabase (PostgreSQL, Auth, Row Level Security, Triggers)
+* **AI:** Google Gemini API (`@google/genai`, Structured Outputs, мультимодальный разбор аудио и текста)
+* **Deploy:** Vercel
+
+---
+
+## Локальный запуск
+
+1. Клонируйте репозиторий и установите зависимости:
+   ```bash
+   git clone [https://github.com/Alex-dev-33/cashflow-tracker.git](https://github.com/Alex-dev-33/cashflow-tracker.git)
+   cd cashflow-tracker
+   npm install
