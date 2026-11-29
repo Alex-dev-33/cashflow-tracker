@@ -106,6 +106,33 @@ const emptySubscribe = () => () => {};
 const CARRYOVER_PAGE_SIZE = 1000;
 const UNDO_DELETE_DELAY_MS = 4000;
 
+async function postParseWithRetry(
+  accessToken: string,
+  buildFormData: () => FormData
+): Promise<Response> {
+  const maxAttempts = 2;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fetch('/api/parse', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: buildFormData(),
+      });
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 const HERO_TONE_STYLES: Record<
   HeroTone,
   {
@@ -864,6 +891,12 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
   const parseAndSaveWithAI = useCallback(
     async (payload: { audio?: Blob; text?: string }): Promise<boolean> => {
       try {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          triggerHaptic('error');
+          showToast('Нет подключения к интернету', { isError: true });
+          return false;
+        }
+
         const {
           data: { session },
         } = await supabase.auth.getSession();
@@ -873,30 +906,47 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
           return false;
         }
 
-        const formData = new FormData();
         const method: InputMethod = payload.audio ? 'voice' : 'text';
+        const referenceDate = toDateInputValue(
+          getReferenceDateForMonth(selectedMonth)
+        );
+        const ext = payload.audio?.type.includes('mp4') ? 'm4a' : 'webm';
 
-        if (payload.audio) {
-          const ext = payload.audio.type.includes('mp4') ? 'm4a' : 'webm';
-          formData.append('audio', payload.audio, `recording.${ext}`);
-        } else if (payload.text) {
-          formData.append('text', payload.text);
-        }
+        const buildFormData = () => {
+          const fd = new FormData();
+          if (payload.audio) {
+            fd.append('audio', payload.audio, `recording.${ext}`);
+          } else if (payload.text) {
+            fd.append('text', payload.text);
+          }
+          fd.append('currentDate', referenceDate);
+          return fd;
+        };
 
-        formData.append(
-          'currentDate',
-          toDateInputValue(getReferenceDateForMonth(selectedMonth))
+        const response = await postParseWithRetry(
+          session.access_token,
+          buildFormData
         );
 
-        const response = await fetch('/api/parse', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: formData,
-        });
+        const rawResponseText = await response.text();
+        let data: ParseApiResponse | null = null;
+        if (rawResponseText) {
+          try {
+            data = JSON.parse(rawResponseText) as ParseApiResponse;
+          } catch {
+            data = null;
+          }
+        }
 
-        const data = (await response.json()) as ParseApiResponse;
+        if (!data) {
+          triggerHaptic('error');
+          const fallbackMsg =
+            response.status === 504
+              ? 'Сервер не успел ответить за 60 сек. Попробуйте ещё раз.'
+              : `Ошибка шлюза (${response.status}). Попробуйте ещё раз.`;
+          showToast(fallbackMsg, { isError: true });
+          return false;
+        }
 
         if (!response.ok || data.error || !data.transactions?.length) {
           triggerHaptic('error');
@@ -1016,7 +1066,9 @@ export function DashboardShell({ userEmail }: DashboardShellProps) {
       } catch (err) {
         console.error('Ошибка запроса /api/parse:', err);
         triggerHaptic('error');
-        showToast('Нет связи с сервером распознавания', { isError: true });
+        showToast('Обрыв связи с сервером (проверьте сеть/VPN). Повторите.', {
+          isError: true,
+        });
         return false;
       }
     },

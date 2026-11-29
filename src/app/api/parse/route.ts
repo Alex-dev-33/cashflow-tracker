@@ -28,7 +28,8 @@ const MODEL_CANDIDATES = [
 
 const MODEL_TIMEOUT_MS = 40000;
 const FALLBACK_DELAY_MS = 1500;
-const TOTAL_BUDGET_MS = 54000;
+const PER_ATTEMPT_CAP_MS = 14000;
+const TOTAL_BUDGET_MS = 45000;
 const MIN_ATTEMPT_BUDGET_MS = 5000;
 const MAX_TEXT_LENGTH = 500;
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 МБ
@@ -36,8 +37,7 @@ const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 МБ
 const RETRY_PLAN = [
   { model: MODEL_CANDIDATES[0], delayBeforeMs: 0 },
   { model: MODEL_CANDIDATES[1], delayBeforeMs: FALLBACK_DELAY_MS },
-  { model: MODEL_CANDIDATES[1], delayBeforeMs: 2500 },
-  { model: MODEL_CANDIDATES[0], delayBeforeMs: 3000 },
+  { model: MODEL_CANDIDATES[1], delayBeforeMs: 2000 },
 ] as const;
 
 const RESPONSE_SCHEMA: Schema = {
@@ -432,7 +432,11 @@ export async function POST(req: NextRequest) {
         break;
       }
 
-      const attemptTimeoutMs = Math.min(MODEL_TIMEOUT_MS, remainingBudget);
+      const attemptTimeoutMs = Math.min(
+        MODEL_TIMEOUT_MS,
+        PER_ATTEMPT_CAP_MS,
+        remainingBudget
+      );
       const attemptStartedAt = Date.now();
 
       try {
