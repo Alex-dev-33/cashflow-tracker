@@ -1,8 +1,6 @@
 # Cashflow Tracker
 
-**Mobile-first PWA для учёта личных финансов, контроля регулярных обязательств и планирования бюджета.**
-
-Главная задача продукта — отвечать не на вопрос *«сколько денег сейчас на карте»*, а на вопрос ***«сколько я реально могу потратить сегодня и до конца месяца, не залезая в деньги на аренду, кредиты и накопления»***.
+**Финансовый трекер для телефона (PWA). Показывает, сколько реально можно потратить сегодня и до конца месяца, если заранее вычесть аренду, регулярные платежи и деньги в копилках. Операции вносятся голосом или обычной фразой.**
 
 🔗 **[Открыть Live Demo](https://cashflow-tracker-psi.vercel.app/)** — на экране входа нажмите **«Войти в демо-аккаунт»** (регистрация не требуется).
 
@@ -61,8 +59,26 @@ $$\text{Свободно} = \text{Переходящий остаток} + \text
 
 ## Локальный запуск
 
-1. Клонируйте репозиторий и установите зависимости:
-   ```bash
-   git clone [https://github.com/Alex-dev-33/cashflow-tracker.git](https://github.com/Alex-dev-33/cashflow-tracker.git)
-   cd cashflow-tracker
-   npm install
+Клонируйте репозиторий и установите зависимости:
+
+```bash
+git clone [https://github.com/Alex-dev-33/cashflow-tracker.git](https://github.com/Alex-dev-33/cashflow-tracker.git)
+cd cashflow-tracker
+npm install
+```
+
+Создайте `.env.local` в корне проекта и укажите переменные окружения:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=...
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+GEMINI_API_KEY=...
+NEXT_PUBLIC_DEMO_EMAIL=...
+NEXT_PUBLIC_DEMO_PASSWORD=...
+```
+
+Запустите проект локально:
+
+```bash
+npm run dev
+```
