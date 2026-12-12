@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface BottomSheetProps {
@@ -133,7 +134,7 @@ export function BottomSheet({
     }
   };
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
   const sheetTransform = !visible
     ? 'translateY(100%)'
@@ -141,7 +142,7 @@ export function BottomSheet({
       ? `translateY(${dragOffset}px)`
       : 'translateY(0)';
 
-  return (
+  return createPortal(
     <div
       className={`fixed inset-0 z-50 flex items-end justify-center transition-colors duration-300 ${
         visible ? 'bg-black/40 backdrop-blur-[1.5px]' : 'bg-black/0'
@@ -191,6 +192,7 @@ export function BottomSheet({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
